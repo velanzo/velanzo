@@ -185,7 +185,7 @@ route('GET', '/api/stock', 'any', ({ query, user }) => {
   if (query.category) { where.push('p.category = ?'); params.push(query.category); }
   searchWhere(query.q, where, params);
   if (query.hidden !== '1') where.push('p.active = 1');
-  const products = all(`SELECT p.id, p.barcode, p.name, p.category, p.size, p.color, p.cost_price, p.sale_price, p.active, p.article_no, p.images FROM products p WHERE ${where.join(' AND ')}`, ...params);
+  const products = all(`SELECT p.id, p.barcode, p.name, p.category, p.size, p.color, p.cost_price, p.sale_price, p.active, p.article_no, p.images, p.online FROM products p WHERE ${where.join(' AND ')}`, ...params);
   const byProduct = new Map();
   const everStocked = new Set();
   for (const s of all('SELECT location_id, product_id, qty FROM stock')) {

@@ -65,7 +65,7 @@ View('stock', {
         ${dd.locations.map((l) => `<th class="r">${esc(l.name)}</th>`).join('')}${multi ? '<th class="r">Total</th>' : ''}${canItems || canAdjust ? '<th></th>' : ''}</tr></thead><tbody>
         ${dd.rows.map((r) => `<tr class="click" data-id="${r.id}">${canSel ? `<td class="sel"><input type="checkbox" data-sel="${r.id}"${st.sel.has(r.id) ? ' checked' : ''}></td>` : ''}
           <td class="thumb-cell">${thumbHtml(itemPics(r)[0])}</td>
-          <td><b>${esc(r.name)}</b>${r.active ? '' : ' <span class="pill">hidden</span>'}</td><td>${esc(r.size || '')}</td><td>${esc(r.color || '')}</td><td>${esc(r.category || '')}</td><td class="mono small">${esc(r.barcode)}</td><td class="r nowrap">${money(r.sale_price)}</td>
+          <td><b>${esc(r.name)}</b>${r.active ? '' : ' <span class="pill">hidden</span>'}${r.online === 1 ? ' <span class="pill blue" title="Shown on the website">Online</span>' : ''}</td><td>${esc(r.size || '')}</td><td>${esc(r.color || '')}</td><td>${esc(r.category || '')}</td><td class="mono small">${esc(r.barcode)}</td><td class="r nowrap">${money(r.sale_price)}</td>
           ${dd.locations.map((l) => { const q = r.qty[l.id] || 0; return `<td class="r ${qtyClass(q)}">${q}</td>`; }).join('')}
           ${multi ? `<td class="r"><b class="${qtyClass(r.total)}">${r.total}</b></td>` : ''}
           ${canItems || canAdjust ? `<td class="c nowrap">${canItems ? `<button class="btn sm ok" data-add="${r.id}" title="Add pieces of this item">＋ Add</button> ` : ''}${canAdjust ? `<button class="btn sm" data-adj="${r.id}">Correct</button>` : ''}</td>` : ''}</tr>`).join('')}
@@ -86,7 +86,7 @@ View('stock', {
         const prices = [...new Set(list.map((r) => r.sale_price))].sort((a, b) => a - b);
         const total = list.reduce((a, r) => a + r.total, 0);
         return `<div class="item-card click" data-id="${first.id}">
-          <div class="ic-pic">${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : `<span class="ic-nopic">${icon('box')}</span>`}<span class="ic-total ${qtyClass(total)}">${total}</span></div>
+          <div class="ic-pic">${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : `<span class="ic-nopic">${icon('box')}</span>`}<span class="ic-total ${qtyClass(total)}">${total}</span>${first.online === 1 ? '<span class="ic-online">Online</span>' : ''}</div>
           <div class="ic-body"><b title="${esc(first.name)}">${esc(first.name)}</b>
             <div class="muted small">${esc([first.color, first.category].filter(Boolean).join(' · ') || ' ')}</div>
             <div class="ic-price">${prices.length > 1 ? `${money(prices[0])} – ${money(prices[prices.length - 1])}` : money(prices[0])}</div>

@@ -66,7 +66,7 @@ route('POST', '/api/sales', 'sell', ({ body, user }) => tx(() => {
     const qty = toInt(it.qty);
     if (!qty) fail(400, `Quantity missing for ${label(p)}`);
     if (Math.abs(qty) > 10000) fail(400, `Quantity ${qty} for ${label(p)} looks wrong`);
-    const price = canChangePrice && it.price !== undefined && it.price !== '' ? toMoney(it.price) : p.sale_price;
+    const price = (canChangePrice || str(body.online_ref, 40)) && it.price !== undefined && it.price !== '' ? toMoney(it.price) : p.sale_price;
     if (price < 0) fail(400, 'Price cannot be negative');
     // a discount on this line, per piece: "100" = 100 off, "10%" = 10% off (what was charged is kept in price, the old price in list_price)
     const off = qty > 0 ? lineDiscount(it.disc, price) : 0;
@@ -74,6 +74,13 @@ route('POST', '/api/sales', 'sell', ({ body, user }) => tx(() => {
     return { p, qty, price: round2(price - off), list: off > 0 ? price : null };
   });
   if (!lines.length) fail(400, 'The bill is empty');
+  // a website order (its order number): one bill per order; the price is the one the customer saw on the website
+  const onlineRef = str(body.online_ref, 40) || null;
+  if (onlineRef) {
+    const had = get("SELECT bill_no FROM sales WHERE online_ref = ? AND status = 'done'", onlineRef);
+    if (had) fail(409, `Website order ${onlineRef} already has bill ${had.bill_no}`);
+    if (lines.some((l) => l.qty < 0)) fail(400, 'A website order cannot have returns');
+  }
   if (lines.some((l) => l.qty < 0)) needPerm(user, 'returns', 'Taking returns');
   const subtotal = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
   const discount = round2(Math.min(Math.max(0, toMoney(body.discount)), Math.max(0, subtotal)));
@@ -98,7 +105,7 @@ route('POST', '/api/sales', 'sell', ({ body, user }) => tx(() => {
   // A bill paid in cash is rounded to the nearest 10 (1,599 → 1,600): nobody hands back 1 rupee.
   // The difference is kept as the bill's round off (shown on the bill, not on the printed receipt).
   let roundOff = 0;
-  if (method === 'cash' && !body.credit && total > 0) {
+  if (method === 'cash' && !body.credit && total > 0 && !onlineRef) {
     const r = Math.round(total / 10) * 10;
     roundOff = round2(r - total);
     total = r;
@@ -119,10 +126,10 @@ route('POST', '/api/sales', 'sell', ({ body, user }) => tx(() => {
   const billNo = D.deviceNo(`${loc.code}-`, 'bill');
   const id = D.newId();
   run(
-    `INSERT INTO sales(id, bill_no, location_id, customer_id, customer_name, customer_phone, subtotal, discount, voucher_code, voucher, round_off, total, paid, change_due, payment_method, items_qty, user_id, created_at)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sales(id, bill_no, location_id, customer_id, customer_name, customer_phone, subtotal, discount, voucher_code, voucher, round_off, total, paid, change_due, payment_method, items_qty, user_id, created_at, online_ref)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, billNo, loc.id, customer ? customer.id : null, str(body.customer_name, 80) || (customer ? customer.name : ''), str(body.customer_phone, 40) || (customer ? customer.phone : ''),
-    subtotal, discount, voucherCode, voucher, roundOff, total, paid, change, method, lines.reduce((a, l) => a + l.qty, 0), user.id, when);
+    subtotal, discount, voucherCode, voucher, roundOff, total, paid, change, method, lines.reduce((a, l) => a + l.qty, 0), user.id, when, onlineRef);
   for (const l of lines) {
     run('INSERT INTO sale_items(id, sale_id, product_id, qty, price, list_price, cost) VALUES(?, ?, ?, ?, ?, ?, ?)', D.newId(), id, l.p.id, l.qty, l.price, l.list, l.p.cost_price);
     D.moveStock(l.p.id, loc.id, -l.qty, l.qty > 0 ? 'sale' : 'return', 'sale', id, user.id, null);

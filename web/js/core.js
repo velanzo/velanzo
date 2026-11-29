@@ -357,6 +357,7 @@ const NAV = [
   { href: 'dispatch', label: 'Dispatch order', icon: 'truck', show: () => can('send'), badge: 'incoming' },
   { href: 'dispatch', label: 'Receive stock', icon: 'inbox', show: () => can('receive') && !can('send'), badge: 'incoming' },
   { href: 'pos', label: 'Sale order', icon: 'cart', show: () => can('sell') },
+  { href: 'online', label: 'Online orders', icon: 'inbox', show: () => isAdmin() || can('sell'), badge: 'online' },
   { href: 'sales', label: 'Bills', icon: 'file', show: () => can('sell') || isAdmin() },
   { href: 'customers', label: 'Customers', icon: 'users', show: () => can('sell') || isAdmin() },
   { href: 'vouchers', label: 'Vouchers', icon: 'tag', show: () => isAdmin() },
@@ -371,7 +372,7 @@ const NAV = [
 ];
 // When there are many, these stay on the bar and the rest go under "More".
 // The first six stay on the bar (a seventh too on a wide screen); the rest go under "More".
-const MAIN_TABS = { owner: ['dashboard', 'purchases', 'dispatch', 'pos', 'sales', 'stock', 'reports'], staff: ['home', 'purchases', 'dispatch', 'pos', 'sales', 'labels', 'stock'] };
+const MAIN_TABS = { owner: ['dashboard', 'purchases', 'dispatch', 'pos', 'online', 'sales', 'stock', 'reports'], staff: ['home', 'purchases', 'dispatch', 'pos', 'online', 'sales', 'labels', 'stock'] };
 const homeFor = () => (isAdmin() ? 'dashboard' : isReporter() ? 'watch/sales' : can('sell') ? 'pos' : 'home');
 
 function navHtml() {
@@ -380,8 +381,8 @@ function navHtml() {
   const visible = NAV.filter((n) => n.show());
   const base = visible.filter((n) => n.href !== 'training' && n.href !== 'delete'); // Training and Delete always live under More
   const mainList = MAIN_TABS[isAdmin() ? 'owner' : 'staff'];
-  const wide = base.length <= 6 ? base : base.filter((n) => mainList.includes(n.href)).slice(0, 7);
-  const main = wide.slice(0, 6);
+  const wide = base.length <= 7 ? base : base.filter((n) => mainList.includes(n.href)).slice(0, 8);
+  const main = wide.slice(0, 7);
   const extra = wide.slice(6); // shown on the bar only on a wide screen, under More on a narrow one
   const more = visible.filter((n) => !wide.includes(n));
   const link = (n, cls = '') => `<a href="#/${n.href}" data-nav="${n.href}"${cls ? ` class="${cls}"` : ''}>${icon(n.icon)}<span>${esc(n.label)}</span>${n.badge ? `<span class="badge hidden" data-badge="${n.badge}"></span>` : ''}</a>`;
@@ -474,6 +475,9 @@ function closeMenus(e) {
 async function refreshBadges() {
   try {
     App.badges = await GET('/api/badges');
+    // new website orders (on a computer connected to the website)
+    if (Website.connected() && !App.demo && navigator.onLine) App.badges.online = await Website.newCount().catch(() => App.badges.online_last || 0);
+    App.badges.online_last = App.badges.online || 0;
     $$('[data-badge]').forEach((b) => {
       const n = App.badges[b.dataset.badge] || 0;
       b.textContent = n; b.classList.toggle('hidden', !n);
@@ -864,6 +868,7 @@ async function boot() {
   router();
   // Just opened or unlocked: send what waited and get everyone else's changes now (it also keeps going every few seconds).
   if (!App.demo) Cloud.syncNow();
+  if (!App.demo) Website.start(); // (a computer connected to the website keeps it up to date)
   // Every half minute: refresh the menu counters and the "saved online" status.
   if (!App.heartbeat) App.heartbeat = setInterval(() => { if (App.user) refreshBadges(); }, 30000);
 }

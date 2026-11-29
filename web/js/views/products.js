@@ -350,7 +350,8 @@ View('products/:id', {
     setTitle(p.name + (variantText(p) ? ` — ${variantText(p)}` : ''));
     const pics = itemPics(p);
     const canItems = can('add_items') || can('buy');
-    setActions(`<a class="btn" href="#/stock">← Stock</a>${canItems ? '<button class="btn" id="picBtn">Pictures</button><button class="btn ok" id="addStk">＋ Add stock</button>' : ''}<button class="btn" id="adjBtn">Correct stock</button><button class="btn" id="lblBtn">${icon('printer')} Labels</button><button class="btn primary" id="editBtn">Edit</button>`);
+    const online = p.online === 1;
+    setActions(`<a class="btn" href="#/stock">← Stock</a>${canItems ? `<button class="btn${online ? ' ok' : ''}" id="webBtn" title="Show this item (every size and colour) on the website">${online ? '✓ On the website' : 'Show on website'}</button>` : ''}${canItems ? '<button class="btn" id="picBtn">Pictures</button><button class="btn ok" id="addStk">＋ Add stock</button>' : ''}<button class="btn" id="adjBtn">Correct stock</button><button class="btn" id="lblBtn">${icon('printer')} Labels</button><button class="btn primary" id="editBtn">Edit</button>`);
     el.innerHTML = `
       ${pics.length ? `<div class="card item-gallery"><img class="ig-main" id="igMain" src="${esc(pics[0])}" alt="">
         ${pics.length > 1 ? `<div class="ig-thumbs">${pics.map((u, i) => `<img src="${esc(u)}" data-pic="${i}" class="${i === 0 ? 'on' : ''}" alt="" loading="lazy">`).join('')}</div>` : ''}</div>`
@@ -376,6 +377,13 @@ View('products/:id', {
     el.addEventListener('click', (e) => { const b = e.target.closest('[data-bill]'); if (b) { e.preventDefault(); showBill(+b.dataset.bill); } });
     $('#editBtn').addEventListener('click', () => openEditProduct(p, () => router()));
     const pick = async () => { if (await managePictures(p)) router(); };
+    $('#webBtn')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      if (online && !(await confirmBox(`Take ${p.name} (every size and colour) off the website?`, { ok: 'Take it off' }))) return;
+      await PUT(`/api/products/${p.id}/online`, { on: !online });
+      toast(online ? `${p.name} will be hidden on the website` : `${p.name} will be shown on the website${pics.length ? '' : ' — add pictures so customers can see it'}`, 'ok', 5000);
+      if (typeof Website !== 'undefined' && Website.connected()) Website.updateCatalog().catch(() => {});
+      router();
+    }));
     $('#picBtn')?.addEventListener('click', pick);
     $('#picBtn2', el)?.addEventListener('click', pick);
     $('.ig-thumbs', el)?.addEventListener('click', (e) => {
