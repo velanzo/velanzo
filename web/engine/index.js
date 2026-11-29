@@ -15,6 +15,7 @@ import './routes/activity.js';
 import './routes/reports.js';
 import './routes/vouchers.js';
 import './routes/delete.js';
+import './routes/website.js';
 import './checks.js';
 
 // demo: this is the separate demo book (Demo mode), never the real data.

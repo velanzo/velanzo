@@ -54,7 +54,7 @@ export const MERGE_COLS = {
   locations: ['name', 'code', 'type', 'address', 'phone', 'perms', 'active'],
   users: ['name', 'role', 'location_id', 'perms', 'pin_salt', 'pin_hash', 'email', 'active'],
   suppliers: ['name', 'phone', 'address', 'notes'],
-  products: ['barcode', 'name', 'category', 'size', 'color', 'cost_price', 'sale_price', 'active', 'updated_at', 'article_no', 'images'],
+  products: ['barcode', 'name', 'category', 'size', 'color', 'cost_price', 'sale_price', 'active', 'updated_at', 'article_no', 'images', 'online'],
   vouchers: ['code', 'kind', 'value', 'min_bill', 'expires', 'max_uses', 'note', 'active'],
 };
 
@@ -272,12 +272,12 @@ const MIGRATIONS = [
   ALTER TABLE sales ADD COLUMN rev INTEGER;
   ALTER TABLE outbox ADD COLUMN base TEXT;
   ${VERSIONED_TABLES.map((t) => baseTrigger(t, 'OLD.rev')).join('\n')}
-  ${Object.entries(MERGE_COLS).map(([t, cols]) => baseTrigger(t, mergeBase(t === 'products' ? cols.filter((c) => c !== 'article_no' && c !== 'images') : cols))).join('\n')}
+  ${Object.entries(MERGE_COLS).map(([t, cols]) => baseTrigger(t, mergeBase(t === 'products' ? cols.filter((c) => !['article_no', 'images', 'online'].includes(c)) : cols))).join('\n')}
   `,
   // Article number: the style code of an item (the same for all its sizes and colours), printed on its label.
   `
   ALTER TABLE products ADD COLUMN article_no TEXT;
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'images')))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'images' && c !== 'online')))}
   `,
   // Customers and money they still owe: a bill can be confirmed with part (or none) of it paid. What is paid later is a
   // customer payment against that bill; a bill's open balance = total − paid at the counter − its customer payments.
@@ -330,6 +330,13 @@ const MIGRATIONS = [
   // Pictures of an item: a JSON list of picture addresses (saved online), the first one is the main picture.
   `
   ALTER TABLE products ADD COLUMN images TEXT;
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'online')))}
+  `,
+  // The website: "Show on website" per item (null never, 1 shown, 0 switched off), and the website order a bill is for.
+  `
+  ALTER TABLE products ADD COLUMN online INTEGER;
+  ALTER TABLE sales ADD COLUMN online_ref TEXT;
+  CREATE INDEX idx_sales_online ON sales(online_ref);
   ${baseTrigger('products', mergeBase(MERGE_COLS.products))}
   `,
 ];
@@ -378,6 +385,7 @@ export const DEFAULT_SETTINGS = {
   low_stock: '2',
   warn_discount: '20',
   warn_expense: '50000',
+  website_location: '', // the place whose stock the website sells (blank: the first shop)
   pay_on_receive: '0', // '1': "Amount paid to supplier now" is asked when goods arrive (filled in with the bill total)
 };
 

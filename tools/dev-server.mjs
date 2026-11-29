@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { siteStandin } from './site-standin.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WEB = path.join(ROOT, 'web');
@@ -138,8 +139,15 @@ function send(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+const site = siteStandin(ROOT); // the website's own database (see tools/site-standin.mjs)
+
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local');
+  if (url.pathname.startsWith('/site-cloud/') || url.pathname === '/site/assets/js/supabase-config.js') {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    if (await site(req, res, url, Buffer.concat(chunks))) return;
+  }
   if (CLOUD && url.pathname.startsWith('/cloud/')) {
     const chunks = [];
     for await (const c of req) chunks.push(c);

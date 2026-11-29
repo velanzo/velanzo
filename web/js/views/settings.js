@@ -4,7 +4,7 @@
 
 const SETTINGS_TABS = [
   ['business', 'Business'], ['printing', 'Bills & labels'], ['locations', 'Shops & warehouse'], ['shopconfig', 'Shop configuration'], ['users', 'Users'],
-  ['backup', 'Backup & data'], ['sync', 'Sync'], ['hardware', 'Hardware', '#/hardware'], ['queue', 'Print queue', '#/hardware/queue'],
+  ['website', 'Website'], ['backup', 'Backup & data'], ['sync', 'Sync'], ['hardware', 'Hardware', '#/hardware'], ['queue', 'Print queue', '#/hardware/queue'],
 ];
 // Staff (the gear beside their name): only what belongs to their own computer.
 const STAFF_SETTINGS_TABS = [['sync', 'Sync'], ['backup', 'Backup'], ['hardware', 'Printers & scanner', '#/hardware'], ['account', 'My passcode', '#/account']];
@@ -52,6 +52,38 @@ const DEFAULT_PLACE_PERMS = {
 };
 
 const SETTINGS_RENDER = {
+  // The website (online store): this computer's connection, and which place's stock it sells.
+  async website(el) {
+    const c = Website.conf(), s = Website.status();
+    const shops = App.locations.filter((l) => l.active);
+    const cur = Number(App.settings.website_location) || shops.find((l) => l.type === 'shop')?.id || '';
+    el.innerHTML = `<div class="card" style="max-width:760px"><h3>Your website</h3>
+        ${c ? `<p>This computer is connected to <b>${esc(c.site)}</b>${c.email ? ` as <b>${esc(c.email)}</b>` : ''}.</p>
+          <p class="muted small">${s.problem ? `Last try: ${esc(s.problem)}` : s.lastSync ? `Brought up to date at ${esc(s.lastSync.toLocaleTimeString())}` : 'It is brought up to date every 10 minutes while Velanzo is open here.'}</p>
+          <div class="flex" style="gap:8px"><button class="btn primary" id="wsNow">⟳ Update website now</button><a class="btn" href="#/online">Online orders</a><button class="btn danger" id="wsOff">Disconnect this computer</button></div>`
+        : `<p class="muted">Connect the computer that handles your online orders. Velanzo then sends the items you switch on (<b>Show on website</b> on an item) to the website, and the website's orders come to <b>Online orders</b>.</p>${websiteConnectHtml()}`}
+      </div>
+      <div class="card" style="max-width:760px;margin-top:16px"><h3>What the website shows</h3>
+        <label class="field" style="max-width:360px">The website sells the stock of<select class="input" id="wsLoc">${options(shops.map((l) => [l.id, `${l.name} (${l.type === 'shop' ? 'shop' : 'warehouse'})`]), cur)}</select></label>
+        <ul class="muted small" style="margin:10px 0 0;padding-left:18px">
+          <li>Only items with <b>Show on website</b> switched on (on the item's page). Switching it off later hides the item on the website.</li>
+          <li>For each item: its name, category, price, the sizes and colours in stock at that place, its pictures (the main one first), and how many pieces there are.</li>
+          <li>Pieces in website orders that are not paid yet are held back, so they are not sold twice.</li>
+          <li>The description, size chart and other details stay as you set them on the website. Products the website has that Velanzo never sent are left alone.</li>
+        </ul></div>`;
+    bindWebsiteConnect(el, () => { Website.updateCatalog().catch(() => {}); router(); });
+    $('#wsNow', el)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const r = await Website.updateCatalog();
+      toast(`Website up to date: ${r.created} new, ${r.updated} changed, ${r.hidden} hidden`, 'ok', 6000);
+      router();
+    }));
+    $('#wsOff', el)?.addEventListener('click', async () => {
+      if (!(await confirmBox('Disconnect this computer from the website? Online orders will not show here until it is connected again.', { ok: 'Disconnect', danger: true }))) return;
+      await Website.disconnect(); router();
+    });
+    $('#wsLoc', el).addEventListener('change', (e) => saveSettings({ website_location: e.target.value }, null));
+  },
+
   async business(el) {
     const S = App.settings;
     el.innerHTML = `<div class="card" style="max-width:760px"><form id="f" class="form-grid">
