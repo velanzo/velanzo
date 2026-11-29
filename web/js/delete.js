@@ -33,7 +33,7 @@ async function backupBeforeDelete() {
 // ---------- Select mode ----------
 const SelectMode = (() => {
   // which list shows which kind of record
-  const LISTS = { sales: 'sales', purchases: 'purchases', dispatch: 'dispatches', products: 'products', expenses: 'expenses', suppliers: 'suppliers', customers: 'customers' };
+  const LISTS = { sales: 'sales', purchases: 'purchases', dispatch: 'dispatches', products: 'products', stock: 'products', expenses: 'expenses', suppliers: 'suppliers', customers: 'customers' };
   const WORDS = { sales: 'Bills', purchases: 'Purchases', dispatches: 'Transfers', products: 'Items', expenses: 'Expenses', suppliers: 'Suppliers', customers: 'Customers' };
   const sel = new Map(); // "kind:id" → { kind, id, label }
   let on = false, observer = null, busyNow = false;

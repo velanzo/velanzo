@@ -260,87 +260,80 @@ function openImportProducts(onDone) {
   }));
 }
 
+// ---------- Pictures of an item ----------
+// An item can have several pictures (saved online); the first one is the main picture (on the Board, the website …).
+function itemPics(p) {
+  if (!p || !p.images) return [];
+  if (Array.isArray(p.images)) return p.images;
+  try { const v = JSON.parse(p.images); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+const thumbHtml = (url) => (url ? `<img class="thumb" src="${esc(url)}" alt="" loading="lazy">` : '<span class="thumb none"></span>');
+
+// A photo from the phone or camera is made smaller (at most 1400 px, JPEG) before it goes online.
+async function shrinkImage(file, max = 1400) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(`${file.name} is not a picture`)); i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // (a see-through PNG gets a white background)
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// Add, remove and choose the main picture of an item. Resolves true when saved.
+function managePictures(p) {
+  return new Promise((resolve) => {
+    let pics = itemPics(p).slice(), saved = false, uploading = 0;
+    const m = modal({
+      title: `Pictures: ${p.name}${p.color ? ' · ' + p.color : ''}`,
+      size: 'wide',
+      body: `<p class="muted" style="margin:0 0 10px">Add as many as you like. The one marked <b>Main</b> is shown first (on the Board and on the website). Click ★ on another picture to make it the main one.</p>
+        <div class="pic-grid" id="picGrid"></div>
+        <input type="file" id="picFile" accept="image/*" multiple hidden>
+        <label class="check" style="margin-top:12px"><input type="checkbox" id="picSame" checked> Use these pictures for every size of ${esc(p.name)}${p.color ? ` in ${esc(p.color)}` : ''}</label>`,
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="picSave">Save pictures</button>',
+      onClose: () => resolve(saved),
+    });
+    const paint = () => {
+      m.$('#picGrid').innerHTML = pics.map((u, i) => `<div class="pic${i === 0 ? ' main' : ''}"><img src="${esc(u)}" alt="">
+          ${i === 0 ? '<span class="pic-main">Main</span>' : `<button type="button" class="pic-star" data-main="${i}" title="Make this the main picture">★</button>`}
+          <button type="button" class="pic-x" data-rm="${i}" title="Remove this picture">✕</button></div>`).join('')
+        + `${uploading ? `<div class="pic up"><small>Uploading ${uploading}…</small></div>` : ''}<button type="button" class="pic add" id="picAdd">${icon('plus')}<span>Add pictures</span></button>`;
+      m.$('#picAdd').addEventListener('click', () => m.$('#picFile').click());
+    };
+    m.$('#picGrid').addEventListener('click', (e) => {
+      const mn = e.target.closest('[data-main]'), rm = e.target.closest('[data-rm]');
+      if (mn) { const [x] = pics.splice(+mn.dataset.main, 1); pics.unshift(x); paint(); }
+      if (rm) { pics.splice(+rm.dataset.rm, 1); paint(); }
+    });
+    m.$('#picFile').addEventListener('change', async (e) => {
+      const files = [...e.target.files].slice(0, 12 - pics.length);
+      e.target.value = '';
+      uploading += files.length; paint();
+      for (const f of files) {
+        try { pics.push(await Cloud.uploadImage(await shrinkImage(f))); } catch (err) { toast(err.message, 'error', 7000); }
+        uploading--; paint();
+      }
+    });
+    const save = m.$('#picSave');
+    save.addEventListener('click', () => busy(save, async () => {
+      if (uploading) throw new Error('Wait until the pictures have uploaded');
+      const r = await PUT(`/api/products/${p.id}/images`, { images: pics, same: m.$('#picSame').checked });
+      toast(r.updated > 1 ? `Pictures saved for ${r.updated} sizes` : 'Pictures saved', 'ok');
+      saved = true; ProductCache.invalidate(); m.close();
+    }));
+    paint();
+  });
+}
+
 View('products', {
   title: 'Products',
-  allow: () => can('add_items') || can('buy') || isAdmin(),
-  async render({ el }) {
-    const st = { q: '', category: '', hidden: false };
-    const meta = await loadMeta(true);
-    setActions(`<button class="btn" id="impBtn">${icon('upload')} Import from Excel</button><button class="btn primary" id="addBtn">${icon('plus')} Add item</button>`);
-    el.innerHTML = `
-      <div class="toolbar">
-        <input class="input search" id="q" placeholder="Search by name, barcode, colour, size… (or scan)" autofocus>
-        <select class="input" id="cat">${options(meta.categories, '', { blank: 'All categories' })}</select>
-        <label class="check"><input type="checkbox" id="hid"> Show hidden items</label>
-        <button class="btn" id="lblBtn" disabled>${icon('printer')} Labels for selected</button>
-        ${can('add_items') ? '<button class="btn" id="priceBtn" disabled>Change price</button>' : ''}
-        ${isSender() && App.locations.filter((l) => l.active).length > 1 ? `<button class="btn" id="mvBtn" disabled>${icon('truck')} Move stock</button>` : ''}
-      </div>
-      <div class="card flush" id="list"><div class="loading">Loading…</div></div>`;
-    let rows = [];
-    const selected = new Set();
-    async function load() {
-      rows = await GET('/api/products', { q: st.q, category: st.category, active: st.hidden ? 'all' : '' });
-      if (!el.isConnected) return;
-      $('#list', el).innerHTML = rows.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th class="sel"><input type="checkbox" id="selAll"></th><th>Item</th><th>Size</th><th>Colour</th><th>Category</th><th>Barcode</th><th class="r">Cost</th><th class="r">Price</th><th class="r">Stock (all)</th></tr></thead><tbody>
-        ${rows.map((p) => `<tr class="click" data-id="${p.id}"><td class="sel"><input type="checkbox" data-sel="${p.id}" ${selected.has(p.id) ? 'checked' : ''}></td>
-          <td><b>${esc(p.name)}</b>${p.active ? '' : ' <span class="pill">hidden</span>'}</td><td>${esc(p.size || '')}</td><td>${esc(p.color || '')}</td><td>${esc(p.category || '')}</td>
-          <td class="mono">${esc(p.barcode)}</td><td class="r">${money(p.cost_price)}</td><td class="r">${money(p.sale_price)}</td><td class="r ${qtyClass(p.stock_total)}">${p.stock_total}</td></tr>`).join('')}
-        </tbody></table></div>${rows.length >= 1000 ? '<div class="empty small">Showing the first 1000 items — type in the search box to find others.</div>' : ''}`
-        : `<div class="empty">${st.q || st.category ? 'No items match your search.' : 'No items yet. Click <b>Add item</b> or <b>Import from Excel</b> to start.'}</div>`;
-      updateSel();
-    }
-    function updateSel() {
-      const b = $('#lblBtn', el);
-      b.disabled = !selected.size;
-      b.innerHTML = `${icon('printer')} Labels for selected${selected.size ? ` (${selected.size})` : ''}`;
-      const pb = $('#priceBtn', el);
-      if (pb) { pb.disabled = !selected.size; pb.textContent = `Change price${selected.size ? ` (${selected.size})` : ''}`; }
-      const mb = $('#mvBtn', el);
-      if (mb) { mb.disabled = !selected.size; mb.innerHTML = `${icon('truck')} Move stock${selected.size ? ` (${selected.size})` : ''}`; }
-    }
-    let t;
-    $('#q', el).addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value.trim(); load(); }, 250); });
-    $('#cat', el).addEventListener('change', (e) => { st.category = e.target.value; load(); });
-    // e.g. sizes 1-2Y to 4-5Y at 1500 and 5-6Y to 9-10Y at 1900: tick those sizes, press Change price
-    $('#priceBtn', el)?.addEventListener('click', async () => {
-      const list = rows.filter((p) => selected.has(p.id));
-      const v = await promptBox(`New sale price for the ${list.length} ticked item${list.length > 1 ? 's' : ''}: ${list.slice(0, 12).map((p) => `${p.name} ${variantText(p)}`.trim()).join(', ')}${list.length > 12 ? ' …' : ''}`, { title: 'Change price', ok: 'Change price', placeholder: 'e.g. 1900' });
-      if (v === null) return;
-      const price = Number(String(v).replace(/,/g, ''));
-      if (!(price > 0)) return toast('Type a price above 0', 'error');
-      for (const p of list) await PUT('/api/products/' + p.id, { sale_price: price });
-      toast(`${list.length} item${list.length > 1 ? 's' : ''} now sell for ${money(price)}. Print new labels for them.`, 'ok', 6000);
-      ProductCache.invalidate(); selected.clear(); load();
-    });
-    $('#hid', el).addEventListener('change', (e) => { st.hidden = e.target.checked; load(); });
-    $('#mvBtn', el)?.addEventListener('click', () => moveSelected([...selected]));
-    $('#list', el).addEventListener('click', (e) => {
-      // a click anywhere in the tick box's cell ticks it (not the item behind it)
-      const cell = e.target.closest('.sel');
-      if (cell && e.target.tagName !== 'INPUT') { cell.querySelector('input').click(); return; }
-      if (e.target.id === 'selAll') { rows.forEach((p) => (e.target.checked ? selected.add(p.id) : selected.delete(p.id))); $$('[data-sel]', el).forEach((c) => { c.checked = e.target.checked; }); return updateSel(); }
-      if (e.target.dataset.sel) { const id = +e.target.dataset.sel; e.target.checked ? selected.add(id) : selected.delete(id); return updateSel(); }
-      const r = e.target.closest('[data-id]');
-      if (r) go('products/' + r.dataset.id);
-    });
-    $('#lblBtn', el).addEventListener('click', async () => {
-      const all = await GET('/api/products', { active: 'all', all: 1 });
-      const inStock = all.filter((p) => selected.has(p.id) && p.stock_total > 0);
-      if (!inStock.length) return toast('Nothing added: these items have no stock.', 'warn', 5000);
-      addToLabelQueue(inStock.map((p) => ({ product: p, copies: p.stock_total })), false, true);
-      go('labels');
-    });
-    $('#addBtn').addEventListener('click', () => openAddProduct({ onCreated: (list) => {
-      load();
-      const inStock = list.filter((p) => p.stock_total > 0); // labels only for what has a quantity
-      if (!inStock.length) return;
-      addToLabelQueue(inStock.map((p) => ({ product: p, copies: p.stock_total })), false, true);
-      askLabels(inStock);
-    } }));
-    $('#impBtn').addEventListener('click', () => openImportProducts(load));
-    await load();
-  },
+  // (Items and Stock are one page now)
+  render: () => go('stock'),
 });
 
 async function askLabels(list) {
@@ -349,14 +342,19 @@ async function askLabels(list) {
 
 View('products/:id', {
   title: 'Item details',
-  nav: 'products',
+  nav: 'stock',
   allow: () => can('add_items') || can('buy') || isAdmin(),
   async render({ el, params }) {
     const d = await GET('/api/products/' + params.id);
     const p = d.product;
     setTitle(p.name + (variantText(p) ? ` — ${variantText(p)}` : ''));
-    setActions(`<a class="btn" href="#/products">← All products</a><button class="btn" id="adjBtn">Correct stock</button><button class="btn" id="lblBtn">${icon('printer')} Labels</button><button class="btn primary" id="editBtn">Edit</button>`);
+    const pics = itemPics(p);
+    const canItems = can('add_items') || can('buy');
+    setActions(`<a class="btn" href="#/stock">← Stock</a>${canItems ? '<button class="btn" id="picBtn">Pictures</button><button class="btn ok" id="addStk">＋ Add stock</button>' : ''}<button class="btn" id="adjBtn">Correct stock</button><button class="btn" id="lblBtn">${icon('printer')} Labels</button><button class="btn primary" id="editBtn">Edit</button>`);
     el.innerHTML = `
+      ${pics.length ? `<div class="card item-gallery"><img class="ig-main" id="igMain" src="${esc(pics[0])}" alt="">
+        ${pics.length > 1 ? `<div class="ig-thumbs">${pics.map((u, i) => `<img src="${esc(u)}" data-pic="${i}" class="${i === 0 ? 'on' : ''}" alt="" loading="lazy">`).join('')}</div>` : ''}</div>`
+        : canItems ? '<div class="card item-gallery none"><span class="muted">No pictures yet.</span> <button class="btn sm" id="picBtn2">Add pictures</button></div>' : ''}
       <div class="grid-2" style="margin-top:0">
         <div class="card"><div style="display:flex;gap:18px;flex-wrap:wrap">
           <dl class="kv grow"><dt>Barcode</dt><dd class="mono">${esc(p.barcode)}</dd>${p.article_no ? `<dt>Article number</dt><dd class="mono">${esc(p.article_no)}</dd>` : ''}<dt>Category</dt><dd>${esc(p.category || '—')}</dd><dt>Size</dt><dd>${esc(p.size || '—')}</dd><dt>Colour</dt><dd>${esc(p.color || '—')}</dd>
@@ -377,6 +375,19 @@ View('products/:id', {
       </div>`;
     el.addEventListener('click', (e) => { const b = e.target.closest('[data-bill]'); if (b) { e.preventDefault(); showBill(+b.dataset.bill); } });
     $('#editBtn').addEventListener('click', () => openEditProduct(p, () => router()));
+    const pick = async () => { if (await managePictures(p)) router(); };
+    $('#picBtn')?.addEventListener('click', pick);
+    $('#picBtn2', el)?.addEventListener('click', pick);
+    $('.ig-thumbs', el)?.addEventListener('click', (e) => {
+      const t = e.target.closest('[data-pic]');
+      if (!t) return;
+      $('#igMain', el).src = pics[+t.dataset.pic];
+      $$('.ig-thumbs img', el).forEach((x) => x.classList.toggle('on', x === t));
+    });
+    $('#addStk')?.addEventListener('click', async () => {
+      const rows = (await GET('/api/stock', { q: p.name, zero: 1, hidden: 1 })).rows;
+      openAddStock(rows.find((r) => r.id === p.id) || { ...p, qty: null }, null, () => router(), rows);
+    });
     $('#adjBtn').addEventListener('click', () => openAdjust(p, isAdmin() ? null : App.user.location_id, () => router()));
     $('#lblBtn').addEventListener('click', () => { addToLabelQueue([{ product: p, copies: 1 }]); go('labels'); });
   },
