@@ -147,6 +147,35 @@ route('PUT', '/api/products/:id', 'add_items', ({ params, body, user }) => {
   return hideCost(user, [get('SELECT * FROM products WHERE id = ?', id)])[0];
 });
 
+// Pictures of an item (the first is the main one). same: also every size of this item in the same colour.
+export function cleanImages(list) {
+  if (!Array.isArray(list)) fail(400, 'Pictures must be a list');
+  const out = [...new Set(list.map((u) => str(u, 600)).filter((u) => /^(https?:\/\/|\/)/.test(u)))];
+  if (out.length > 12) fail(400, 'At most 12 pictures per item');
+  return out.length ? JSON.stringify(out) : null;
+}
+route('PUT', '/api/products/:id/images', ['add_items', 'buy'], ({ params, body }) => tx(() => {
+  const p = get('SELECT * FROM products WHERE id = ?', toInt(params.id)) || fail(404, 'Item not found');
+  const images = cleanImages(body.images);
+  const ids = body.same === false ? [p.id] : all("SELECT id FROM products WHERE name = ? COLLATE NOCASE AND IFNULL(color, '') = ? COLLATE NOCASE", p.name, p.color || '').map((r) => r.id);
+  for (const id of ids) run('UPDATE products SET images = ?, updated_at = ? WHERE id = ?', images, now(), id);
+  return { updated: ids.length, images: images ? JSON.parse(images) : [] };
+}));
+
+// Stock added on the Stock page (pieces that were there but not entered yet, or arrived without a purchase).
+// It is noted like opening stock, with who added it.
+route('POST', '/api/stock/add', ['add_items', 'buy'], ({ body, user }) => tx(() => {
+  const loc = userLocation(user, body.location_id) || fail(400, 'Choose where the pieces are');
+  location(loc);
+  const pid = toInt(body.product_id);
+  get('SELECT id FROM products WHERE id = ?', pid) || fail(404, 'Item not found');
+  const qty = toInt(body.qty);
+  if (qty <= 0) fail(400, 'Type how many pieces to add');
+  if (qty > 100000) fail(400, `${qty} pieces looks wrong`);
+  D.moveStock(pid, loc, qty, 'opening', null, null, user.id, ['Stock added', str(body.note, 200)].filter(Boolean).join(': '));
+  return { qty: D.stockQty(pid, loc), added: qty };
+}));
+
 // ---------- Stock ----------
 route('GET', '/api/stock', 'any', ({ query, user }) => {
   let locs = all('SELECT id, name, code, type FROM locations WHERE active = 1 ORDER BY type DESC, id');
@@ -155,7 +184,8 @@ route('GET', '/api/stock', 'any', ({ query, user }) => {
   const where = ['1 = 1'], params = [];
   if (query.category) { where.push('p.category = ?'); params.push(query.category); }
   searchWhere(query.q, where, params);
-  const products = all(`SELECT p.id, p.barcode, p.name, p.category, p.size, p.color, p.cost_price, p.sale_price, p.active FROM products p WHERE ${where.join(' AND ')}`, ...params);
+  if (query.hidden !== '1') where.push('p.active = 1');
+  const products = all(`SELECT p.id, p.barcode, p.name, p.category, p.size, p.color, p.cost_price, p.sale_price, p.active, p.article_no, p.images FROM products p WHERE ${where.join(' AND ')}`, ...params);
   const byProduct = new Map();
   const everStocked = new Set();
   for (const s of all('SELECT location_id, product_id, qty FROM stock')) {

@@ -54,7 +54,7 @@ export const MERGE_COLS = {
   locations: ['name', 'code', 'type', 'address', 'phone', 'perms', 'active'],
   users: ['name', 'role', 'location_id', 'perms', 'pin_salt', 'pin_hash', 'email', 'active'],
   suppliers: ['name', 'phone', 'address', 'notes'],
-  products: ['barcode', 'name', 'category', 'size', 'color', 'cost_price', 'sale_price', 'active', 'updated_at', 'article_no'],
+  products: ['barcode', 'name', 'category', 'size', 'color', 'cost_price', 'sale_price', 'active', 'updated_at', 'article_no', 'images'],
   vouchers: ['code', 'kind', 'value', 'min_bill', 'expires', 'max_uses', 'note', 'active'],
 };
 
@@ -272,12 +272,12 @@ const MIGRATIONS = [
   ALTER TABLE sales ADD COLUMN rev INTEGER;
   ALTER TABLE outbox ADD COLUMN base TEXT;
   ${VERSIONED_TABLES.map((t) => baseTrigger(t, 'OLD.rev')).join('\n')}
-  ${Object.entries(MERGE_COLS).map(([t, cols]) => baseTrigger(t, mergeBase(t === 'products' ? cols.filter((c) => c !== 'article_no') : cols))).join('\n')}
+  ${Object.entries(MERGE_COLS).map(([t, cols]) => baseTrigger(t, mergeBase(t === 'products' ? cols.filter((c) => c !== 'article_no' && c !== 'images') : cols))).join('\n')}
   `,
   // Article number: the style code of an item (the same for all its sizes and colours), printed on its label.
   `
   ALTER TABLE products ADD COLUMN article_no TEXT;
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'images')))}
   `,
   // Customers and money they still owe: a bill can be confirmed with part (or none) of it paid. What is paid later is a
   // customer payment against that bill; a bill's open balance = total − paid at the counter − its customer payments.
@@ -326,6 +326,11 @@ const MIGRATIONS = [
   );
   CREATE INDEX idx_checks_done_k ON checks_done(k);
   ${outboxTriggers('checks_done')}
+  `,
+  // Pictures of an item: a JSON list of picture addresses (saved online), the first one is the main picture.
+  `
+  ALTER TABLE products ADD COLUMN images TEXT;
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products))}
   `,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;

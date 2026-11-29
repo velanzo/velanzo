@@ -141,6 +141,18 @@ export function createCloud() {
     status: () => st,
     rpc,
     syncNow,
+    // A picture of an item goes to the cloud's picture store → its address (anyone can look at it, e.g. the website).
+    async uploadImage(blob) {
+      if (!enabled || App.demo) throw new Error('Pictures are saved online: this Velanzo is not connected to the cloud.');
+      if (!navigator.onLine) throw new Error('No internet connection: pictures can be added when this computer is online.');
+      const name = `items/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}.jpg`;
+      const store = client().storage.from('item-images');
+      const bytes = await blob.arrayBuffer(); // (raw bytes: a Blob would be sent as a form)
+      let { error } = await store.upload(name, bytes, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+      if (error && /jwt|token|auth/i.test(String(error.message)) && (await renewSession()) === 'ok') ({ error } = await store.upload(name, bytes, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false }));
+      if (error) throw new Error(/bucket not found/i.test(String(error.message)) ? 'The cloud has no picture store yet. The owner must run supabase/UPDATE-ALL.sql once in Supabase (SQL Editor).' : asError(error).message);
+      return store.getPublicUrl(name).data.publicUrl;
+    },
     // Something was saved here: send it soon (a few changes in a row go together).
     changed() {
       if (!active) return;

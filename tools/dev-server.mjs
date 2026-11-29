@@ -15,7 +15,7 @@ const CLOUD = !process.argv.includes('--no-cloud');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.json': 'application/json',
-  '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json', '.pdf': 'application/pdf',
+  '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.pdf': 'application/pdf',
 };
 
 let cloud = null;
@@ -143,6 +143,23 @@ http.createServer(async (req, res) => {
   if (CLOUD && url.pathname.startsWith('/cloud/')) {
     const chunks = [];
     for await (const c of req) chunks.push(c);
+    // a stand-in for Supabase Storage (pictures of items): uploads by a signed-in computer, anyone may look
+    const st = url.pathname.match(/^\/cloud\/storage\/v1\/object\/(public\/)?([\w-]+)\/([\w./-]+)$/);
+    if (st) {
+      const file = path.normalize(path.join(ROOT, '.dev-cloud', 'storage', st[2], st[3]));
+      if (!file.startsWith(path.join(ROOT, '.dev-cloud', 'storage'))) return send(res, 400, { message: 'Bad path' });
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        if (!fs.existsSync(file)) return send(res, 404, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+        res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || (file.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream') });
+        return res.end(fs.readFileSync(file));
+      }
+      if (req.method === 'POST' && !st[1]) {
+        if (!uidFrom(req)) return send(res, 403, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' });
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, Buffer.concat(chunks));
+        return send(res, 200, { Key: `${st[2]}/${st[3]}`, Id: crypto.randomUUID() });
+      }
+    }
     let body = {};
     try { body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}; } catch { /* empty */ }
     await new Promise((r) => setTimeout(r, Number(process.env.LATENCY) || 0));

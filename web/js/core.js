@@ -361,7 +361,6 @@ const NAV = [
   { href: 'customers', label: 'Customers', icon: 'users', show: () => can('sell') || isAdmin() },
   { href: 'vouchers', label: 'Vouchers', icon: 'tag', show: () => isAdmin() },
   { href: 'labels', label: 'Barcodes', icon: 'printer', show: () => can('add_items') || can('buy') },
-  { href: 'products', label: 'Items', icon: 'tag', show: () => can('add_items') || can('buy') },
   { href: 'stock', label: 'Stock', icon: 'box', show: () => true },
   { href: 'expenses', label: 'Expenses', icon: 'wallet', show: () => can('expenses') },
   { href: 'suppliers', label: 'Suppliers', icon: 'users', show: () => can('buy') },
@@ -399,7 +398,7 @@ function navHtml() {
 function fitNav() {
   const bar = $('.appbar-in'), nav = $('#nav');
   if (!bar || !nav || $('#shell')?.classList.contains('reporter')) return;
-  const tooWide = () => nav.scrollWidth > nav.clientWidth + 1;
+  const tooWide = () => nav.scrollWidth > nav.clientWidth - 4; // (a little room to spare)
   bar.classList.toggle('two-rows', false);
   bar.classList.toggle('no-uname', false);
   if (tooWide()) bar.classList.toggle('no-uname', true);
@@ -465,6 +464,8 @@ function renderShell() {
   paintSync();
   fitNav();
   document.fonts?.ready.then(fitNav); // (again once the font has loaded: the words get wider)
+  // …and whenever the status on the right changes size ("All saved online" ↔ "2 waiting")
+  if (window.ResizeObserver) new ResizeObserver(() => { clearTimeout(fitNavTimer); fitNavTimer = setTimeout(fitNav, 50); }).observe($('.appbar-right'));
 }
 function closeMenus(e) {
   for (const d of $$('details.more, details.user-menu')) if (d.open && (!e || !d.contains(e.target) || e.target.closest('a'))) d.open = false;
@@ -478,6 +479,7 @@ async function refreshBadges() {
       b.textContent = n; b.classList.toggle('hidden', !n);
     });
     paintSync();
+    fitNav(); // (a number on a tab makes the menu wider)
   } catch { /* ignore */ }
 }
 

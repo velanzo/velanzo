@@ -615,6 +615,23 @@ await scenario('35. A computer with customers is the same as the cloud (no endle
   }
 });
 
+await scenario('36. Pictures and added stock from a shop reach every computer', async () => {
+  const [p] = await A.call('POST', '/api/products', { name: 'Polo', cost_price: 400, sale_price: 900, variants: [{ size: 'M', color: 'Navy' }] });
+  await allSynced();
+  const url = 'http://cloud.example/storage/v1/object/public/item-images/items/polo.jpg';
+  await SHOP.call('PUT', `/api/products/${p.id}/images`, { images: [url] });
+  await SHOP.call('POST', '/api/stock/add', { product_id: p.id, location_id: S1, qty: 4 });
+  const r = await SHOP.sync();
+  ok(r.refused === 0, 'the cloud takes the shop\'s picture and added stock');
+  ok((await db.query('select images from products where id = $1', [p.id])).rows[0].images === JSON.stringify([url]), 'the cloud has the picture');
+  await B.sync();
+  ok((await B.sql('SELECT images FROM products WHERE id = ?', [p.id]))[0].images === JSON.stringify([url]), 'the other owner computer has it');
+  ok((await stockAt(B, S1, p.id)) === 4 && (await cloudStock(S1, p.id)) === 4, 'and the 4 added pieces');
+  await B.call('PUT', '/api/products/' + p.id, { sale_price: 950 });
+  await B.sync(); await SHOP.sync();
+  ok((await SHOP.sql('SELECT images, sale_price FROM products WHERE id = ?', [p.id]))[0].sale_price === 950 && (await SHOP.sql('SELECT images FROM products WHERE id = ?', [p.id]))[0].images === JSON.stringify([url]), 'a price change elsewhere keeps the picture');
+});
+
 await sameEverywhere(A, B, '\nFinally: the two owner computers hold exactly the same data');
 for (const d of [A, B, SHOP]) await d.stop();
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed:\n - ${failures.join('\n - ')}` : `\nAll ${passed} multi-computer checks passed.`);
