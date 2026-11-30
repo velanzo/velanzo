@@ -177,8 +177,9 @@ const me2 = await shop.call('GET', '/api/me');
 ok(!me2.user.perms.includes('returns'), 'Ahmed lost returns: ' + me2.user.perms);
 
 // ---------- Same item renamed on two devices: the later one wins, nobody breaks ----------
-await wh.call('PUT', `/api/products/${km.id}`, { name: 'Kurta (warehouse name)' });
-await owner.call('PUT', `/api/products/${km.id}`, { name: 'Kurta (owner name)' });
+// (a name is changed on the product: every variant follows)
+await wh.call('PUT', `/api/templates/${(await wh.sql('SELECT template_id FROM products WHERE id = ?', [km.id]))[0].template_id}`, { name: 'Kurta (warehouse name)' });
+await owner.call('PUT', `/api/templates/${(await owner.sql('SELECT template_id FROM products WHERE id = ?', [km.id]))[0].template_id}`, { name: 'Kurta (owner name)' });
 await wh.sync(); await owner.sync(); await wh.sync(); await shop.sync();
 const names = await Promise.all([owner, wh, shop].map(async (d) => (await d.sql('SELECT name FROM products WHERE id = ?', [km.id]))[0].name));
 ok(new Set(names).size === 1 && names[0] === 'Kurta (owner name)', 'everyone has the same name: ' + names);

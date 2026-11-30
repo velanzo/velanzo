@@ -45,6 +45,23 @@ r = await call('PUT', `/api/templates/${T.id}`, { sizes: 'S, M' });
 ok(r.made === 0 && (await call('GET', `/api/templates/${T.id}`)).variants.length === 8, 'a size taken off the list removes no variant (they keep their stock and history)');
 await fails(400, () => call('PUT', `/api/templates/${T.id}`, { web: { compare_at: 2000 } }), 'a compare-at price under the price is refused');
 
+// ---- removing variants ----
+{
+  const { product: rt } = await call('POST', '/api/templates', { name: 'Remove Test', sale_price: 100, sizes: 'S, M', colors: [{ name: 'Red' }, { name: 'Blue' }] });
+  let vs = (await call('GET', `/api/templates/${rt.id}`)).variants;
+  const mRed = vs.find((v) => v.size === 'M' && v.color === 'Red'), sBlue = vs.find((v) => v.size === 'S' && v.color === 'Blue');
+  let r2 = await call('DELETE', `/api/templates/${rt.id}/variants/${mRed.id}`);
+  ok(r2.deleted && !D.get('SELECT id FROM products WHERE id = ?', mRed.id), 'a variant with no history is deleted');
+  await call('POST', '/api/sales', { location_id: STORE, items: [{ product_id: sBlue.id, qty: 1 }] });
+  r2 = await call('DELETE', `/api/templates/${rt.id}/variants/${sBlue.id}`);
+  ok(r2.hidden && D.get('SELECT active FROM products WHERE id = ?', sBlue.id).active === 0, 'a variant that was sold is hidden instead (old bills keep it)');
+  await call('PUT', `/api/templates/${rt.id}`, { sale_price: 120 });
+  vs = (await call('GET', `/api/templates/${rt.id}`)).variants;
+  ok(vs.length === 3 && !vs.some((v) => v.size === 'M' && v.color === 'Red'), 'saving the product does not bring the removed one back');
+  await call('PUT', `/api/templates/${rt.id}`, { sizes: 'S, M, L' });
+  ok((await call('GET', `/api/templates/${rt.id}`)).variants.filter((v) => v.size === 'L').length === 2, 'a new size still makes its variants (L Red, L Blue)');
+}
+
 // ---- a variant by hand ----
 const nv = await call('POST', `/api/templates/${T.id}/variants`, { size: 'XXL', color: 'Navy', sale_price: 2900 });
 d = await call('GET', `/api/templates/${T.id}`);
@@ -56,9 +73,9 @@ const [cap1, cap2] = await call('POST', '/api/products', { name: 'Cap', sale_pri
 ok(cap1.template_id && cap1.template_id === cap2.template_id && cap1.template_id === Math.min(cap1.id, cap2.id), 'items added with "Add item" get a product (numbered like its first item)');
 const [cap3] = await call('POST', '/api/products', { name: 'cap', sale_price: 500, variants: [{ color: 'Green' }] });
 ok(cap3.template_id === cap1.template_id && (await call('GET', `/api/templates/${cap1.template_id}`)).product.colors.map((c) => c.name).join() === 'Red,Blue,Green', 'another colour of it joins the same product, on its colour list');
-await call('PUT', `/api/products/${cap3.id}`, { name: 'Bucket Hat' });
-const hat = D.get('SELECT template_id FROM products WHERE id = ?', cap3.id).template_id;
-ok(hat !== cap1.template_id && D.get('SELECT name FROM product_templates WHERE id = ?', hat).name === 'Bucket Hat', 'a variant given another name moves to that product');
+await fails(400, () => call('PUT', `/api/products/${cap3.id}`, { name: 'Bucket Hat' }), 'a variant\'s name is locked (changed on the product)');
+await call('PUT', `/api/products/${cap3.id}`, { name: 'CAP', sale_price: 550 });
+ok(D.get('SELECT template_id, name, sale_price FROM products WHERE id = ?', cap3.id).template_id === cap1.template_id && D.get('SELECT name FROM products WHERE id = ?', cap3.id).name === 'cap', 'other changes to a variant still work; it stays in its product');
 
 // ---- the product list ----
 await call('POST', '/api/stock/add', { product_id: xl.id, location_id: STORE, qty: 4 });

@@ -219,7 +219,7 @@ await scenario('8. Taking turns on two computers is fine', async () => {
 await scenario('9. Two computers change different things on the same item', async () => {
   const p = await newItem();
   await A.call('PUT', '/api/products/' + p.id, { sale_price: 1500 });
-  await B.call('PUT', '/api/products/' + p.id, { name: 'Renamed item' });
+  await B.call('PUT', '/api/templates/' + (await B.sql('SELECT template_id FROM products WHERE id = ?', [p.id]))[0].template_id, { name: 'Renamed item' }); // (the name is changed on the product)
   await A.sync(); await B.sync(); await A.sync();
   const row = (await db.query('select name, sale_price from products where id = $1', [p.id])).rows[0];
   ok(row.sale_price === 1500 && row.name === 'Renamed item', `both changes are kept (name "${row.name}", price ${row.sale_price})`);
@@ -350,7 +350,7 @@ await scenario('18. A voucher is deleted while another computer just used it', a
 await scenario('19. A cloud problem while sending does not stop downloads', async () => {
   const p = await newItem();
   await B.call('POST', '/api/expenses', { amount: 50, category: 'Tea' });
-  await A.call('PUT', '/api/products/' + p.id, { name: 'Changed on A' });
+  await A.call('PUT', '/api/templates/' + (await A.sql('SELECT template_id FROM products WHERE id = ?', [p.id]))[0].template_id, { name: 'Changed on A' });
   await A.sync();
   const flaky = async (fn, args) => {
     if (fn === 'push') return { results: args.p_groups.map((g) => ({ grp: g.grp, ok: false, retry: true, error: 'something broke' })) };
