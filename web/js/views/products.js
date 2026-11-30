@@ -119,7 +119,7 @@ async function openEditProduct(p, onSaved) {
   const m = modal({
     title: 'Edit item',
     body: `<div class="form-grid">
-      <label class="field full">Item name<input class="input" name="name" value="${esc(p.name)}"></label>
+      <label class="field full">Item name<input class="input" name="name" value="${esc(p.name)}"${p.template_id ? ' readonly title="Changed on the product"' : ''}>${p.template_id ? `<span class="hint">The name is the product's: change it on <a href="#/product/${p.template_id}">the product</a> (every variant follows).</span>` : ''}</label>
       <label class="field">Size<input class="input" name="size" value="${esc(p.size || '')}"></label>
       <label class="field">Colour<input class="input" name="color" list="dlColor2" value="${esc(p.color || '')}"></label>
       <label class="field">Category<input class="input" name="category" list="dlCat2" value="${esc(p.category || '')}"></label>

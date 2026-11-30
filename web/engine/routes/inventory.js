@@ -142,8 +142,10 @@ route('POST', '/api/products', ['add_items', 'buy'], ({ body, user }) => tx(() =
 route('PUT', '/api/products/:id', 'add_items', ({ params, body, user }) => {
   const id = toInt(params.id);
   const p = get('SELECT * FROM products WHERE id = ?', id) || fail(404, 'Item not found');
+  if (p.template_id && body.name !== undefined && str(body.name, 120).trim().toLowerCase() !== p.name.trim().toLowerCase()) fail(400, 'The name is changed on the product (Stock → Products): then every variant gets it.');
   const f = {
-    name: need(str(body.name ?? p.name, 120), 'Item name'),
+    // a variant's name is its product's: it is changed on the product (then every variant follows)
+    name: p.template_id ? p.name : need(str(body.name ?? p.name, 120), 'Item name'),
     category: str(body.category ?? p.category, 60),
     article: str(body.article_no ?? p.article_no, 40) || null,
     size: str(body.size ?? p.size, 30),

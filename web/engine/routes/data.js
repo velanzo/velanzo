@@ -306,7 +306,7 @@ route('POST', '/api/import/products', 'add_items', ({ body, user }) => tx(() => 
     const has = (k) => r[k] !== undefined && String(r[k]).trim() !== '';
     if (p) {
       run('UPDATE products SET name = ?, category = ?, article_no = ?, size = ?, color = ?, cost_price = ?, sale_price = ?, active = 1, updated_at = ? WHERE id = ?',
-        name || p.name, has('category') ? str(r.category, 60) : p.category, has('article_no') ? str(r.article_no, 40) : p.article_no, has('size') ? size : p.size, has('color') ? color : p.color,
+        p.template_id ? p.name : name || p.name, has('category') ? str(r.category, 60) : p.category, has('article_no') ? str(r.article_no, 40) : p.article_no, has('size') ? size : p.size, has('color') ? color : p.color,
         has('cost_price') ? toMoney(r.cost_price) : p.cost_price, has('sale_price') ? toMoney(r.sale_price) : p.sale_price, now(), p.id);
       updated++;
     } else {

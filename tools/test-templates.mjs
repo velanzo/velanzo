@@ -56,9 +56,9 @@ const [cap1, cap2] = await call('POST', '/api/products', { name: 'Cap', sale_pri
 ok(cap1.template_id && cap1.template_id === cap2.template_id && cap1.template_id === Math.min(cap1.id, cap2.id), 'items added with "Add item" get a product (numbered like its first item)');
 const [cap3] = await call('POST', '/api/products', { name: 'cap', sale_price: 500, variants: [{ color: 'Green' }] });
 ok(cap3.template_id === cap1.template_id && (await call('GET', `/api/templates/${cap1.template_id}`)).product.colors.map((c) => c.name).join() === 'Red,Blue,Green', 'another colour of it joins the same product, on its colour list');
-await call('PUT', `/api/products/${cap3.id}`, { name: 'Bucket Hat' });
-const hat = D.get('SELECT template_id FROM products WHERE id = ?', cap3.id).template_id;
-ok(hat !== cap1.template_id && D.get('SELECT name FROM product_templates WHERE id = ?', hat).name === 'Bucket Hat', 'a variant given another name moves to that product');
+await fails(400, () => call('PUT', `/api/products/${cap3.id}`, { name: 'Bucket Hat' }), 'a variant\'s name is locked (changed on the product)');
+await call('PUT', `/api/products/${cap3.id}`, { name: 'CAP', sale_price: 550 });
+ok(D.get('SELECT template_id, name, sale_price FROM products WHERE id = ?', cap3.id).template_id === cap1.template_id && D.get('SELECT name FROM products WHERE id = ?', cap3.id).name === 'cap', 'other changes to a variant still work; it stays in its product');
 
 // ---- the product list ----
 await call('POST', '/api/stock/add', { product_id: xl.id, location_id: STORE, qty: 4 });
