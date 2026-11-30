@@ -632,6 +632,39 @@ await scenario('36. Pictures and added stock from a shop reach every computer', 
   ok((await SHOP.sql('SELECT images, sale_price FROM products WHERE id = ?', [p.id]))[0].sale_price === 950 && (await SHOP.sql('SELECT images FROM products WHERE id = ?', [p.id]))[0].images === JSON.stringify([url]), 'a price change elsewhere keeps the picture');
 });
 
+await scenario('37. A cloud not updated yet (UPDATE-ALL.sql not run) does not lose new kinds of records', async () => {
+  const p = await newItem(40);
+  await A.call('POST', '/api/stock/adjust', { product_id: p.id, location_id: WH, mode: 'set', qty: 3, reason: 'typo' });
+  await A.sync();
+  const item = (await A.call('GET', '/api/attention')).open.find((i) => i.title.includes(p.name));
+  // the cloud does not know the Done marks yet
+  const oldCloud = async (fn, args) => {
+    if (fn === 'push') return { results: args.p_groups.map((g) => (g.rows.some((r) => r.t === 'checks_done') ? { grp: g.grp, ok: false, retry: false, error: 'Unknown kind of record: checks_done' } : { grp: g.grp, ok: true })) };
+    return A.rpc(fn, args);
+  };
+  await A.call('POST', '/api/attention/done', { key: item.key, kind: item.kind, title: item.title });
+  let err = null; try { await createSyncer({ system: A.system, rpc: oldCloud }).syncOnce(); } catch (e) { err = e; }
+  ok(err && /not up to date/.test(err.message), 'it says the cloud is not up to date (run UPDATE-ALL.sql)');
+  ok((await A.sql("SELECT COUNT(*) AS n FROM outbox WHERE tbl = 'checks_done'"))[0].n === 1 && !(await errorsOn(A)).length, 'the Done mark keeps waiting on the computer (not on the refused list)');
+  ok(!(await A.call('GET', '/api/attention')).open.some((i) => i.key === item.key), 'and stays done there');
+  const r = await A.sync();
+  ok(r.refused === 0 && (await db.query('select count(*)::int as n from checks_done where k = $1', [item.key])).rows[0].n === 1, 'once the cloud is up to date it goes up by itself');
+
+  // one that an older version put on the refused list (and then lost when it downloaded everything)
+  const it2 = (await A.call('GET', '/api/attention')).open.find((i) => i.key !== item.key);
+  const lost = { t: 'checks_done', r: { id: 990000000001, k: it2.key, kind: it2.kind, title: it2.title, note: '', user_id: ownerId, created_at: '2026-11-29 10:00:00' } };
+  await A.sql('INSERT INTO sync_errors(grp, message, rows, created_at) VALUES(?, ?, ?, ?)', ['g-old', 'Unknown kind of record: checks_done', JSON.stringify([lost]), '2026-11-29 10:00:00']);
+  await A.sql("INSERT INTO sync_errors(grp, message, rows, created_at) VALUES('g-real', 'Selling is switched off for this person or place.', '[]', '2026-11-29 10:00:00')");
+  const r2 = await A.sync();
+  ok(r2.refused === 0 && (await db.query('select count(*)::int as n from checks_done where k = $1', [it2.key])).rows[0].n === 1, 'the old refused Done mark is sent again and the cloud has it');
+  ok(!(await A.call('GET', '/api/attention')).open.some((i) => i.key === it2.key), 'it is off the Attention list again');
+  const left = await errorsOn(A);
+  ok(left.length === 1 && /switched off/.test(left[0]), 'only the real refusal stays on the list');
+  await clearErrors(A);
+  await B.sync();
+  ok((await B.call('GET', '/api/attention')).done.some((d) => d.k === it2.key), 'the other computer sees it as done');
+});
+
 await sameEverywhere(A, B, '\nFinally: the two owner computers hold exactly the same data');
 for (const d of [A, B, SHOP]) await d.stop();
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed:\n - ${failures.join('\n - ')}` : `\nAll ${passed} multi-computer checks passed.`);

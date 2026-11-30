@@ -84,6 +84,7 @@ export const system = {
   outbox: (max) => Sync.outbox(max),
   pushed: (seqs) => Sync.pushed(seqs),
   refused: (group, message) => Sync.refused(group, message),
+  requeueOutdated: () => Sync.requeueOutdated(),
   applyPull: (rows) => Sync.applyPull(rows),
   saveState: (values) => Sync.saveState(values),
   resetLocal: () => Sync.resetLocal(),

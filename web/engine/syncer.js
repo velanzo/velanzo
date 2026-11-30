@@ -42,8 +42,10 @@ export function createSyncer({ system, rpc, now = localNow, onProgress = () => {
   // 1. Send what was done here (oldest first, each action whole). Nothing is sent while the passcode screen is up
   //    (nobody is working, so the cloud could not tell who did it); it all goes once someone unlocks.
   async function send(info, who, out) {
-    let trouble = '';
+    let trouble = '', outdated = false;
     const mayPush = info.user_id || info.device.location_id == null;
+    // changes an older version noted as refused only because the cloud was not up to date: send them again
+    if (mayPush) await system('requeueOutdated');
     for (let round = 0; mayPush && round < 1000; round++) {
       const groups = await system('outbox', batch);
       if (!groups.length) break;
@@ -63,11 +65,14 @@ export function createSyncer({ system, rpc, now = localNow, onProgress = () => {
         if (!r) continue;
         if (r.ok) { done.push(...g.seqs); out.sent++; }
         else if (r.retry) trouble = r.error; // the cloud had a problem (not a refusal): keep the change, send it again later
+        // a kind of record the cloud does not know yet (supabase/UPDATE-ALL.sql not run): keep it waiting too
+        else if (/Unknown kind of record/i.test(String(r.error))) outdated = true;
         else { await system('refused', g, r.error); out.refused++; refused++; out.refusedMessages.push(r.error); }
       }
       await system('pushed', done);
       if (!done.length && !refused) break; // nothing moved: do not ask again and again
     }
+    if (outdated) throw new Error('The cloud database is not up to date yet: the owner must run supabase/UPDATE-ALL.sql once in Supabase (SQL Editor). Your changes are kept on this computer and go up by themselves after that.');
     if (trouble) throw new Error(`The cloud had a problem saving (${trouble}). Your changes are kept on this computer and will be sent again.`);
   }
 

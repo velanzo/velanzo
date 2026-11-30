@@ -53,6 +53,37 @@ export function outbox(maxRows = 3000) {
 
 export const waiting = () => get('SELECT COUNT(*) AS n FROM outbox').n;
 
+// A new kind of record this version has (e.g. the Done marks of Attention) that the cloud did not know yet, because
+// supabase/UPDATE-ALL.sql had not been run: the cloud says "Unknown kind of record". That is no real refusal.
+// (Since this version such changes stay waiting; these are the ones an older version put on the refused list.)
+export const OUTDATED = /Unknown kind of record/i;
+// Puts them back in the queue: each record that is not on this computer any more is written again and sent.
+// → how many records were queued
+export function requeueOutdated() {
+  const list = all('SELECT * FROM sync_errors ORDER BY id').filter((e) => OUTDATED.test(e.message || ''));
+  if (!list.length) return 0;
+  let n = 0;
+  tx(() => {
+    for (const e of list) {
+      let rows;
+      try { rows = JSON.parse(e.rows); } catch { continue; } // (cut short when it was noted: it stays on the list)
+      D.beginGroup();
+      for (const it of rows) {
+        if (!it || it.del || !it.r || !D.SYNC_TABLES.includes(it.t)) continue;
+        const k = keyCol(it.t);
+        if (get(`SELECT 1 AS x FROM ${it.t} WHERE ${k} = ?`, it.r[k])) continue; // (still here: nothing to do)
+        if (it.t === 'checks_done' && get('SELECT 1 AS x FROM checks_done WHERE k = ?', it.r.k)) continue; // (done again since)
+        const cols = new Set(D.tableColumns(it.t));
+        const keys = Object.keys(it.r).filter((c) => cols.has(c));
+        run(`INSERT INTO ${it.t} (${keys.map((c) => `"${c}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, ...keys.map((c) => it.r[c]));
+        n++;
+      }
+      run('DELETE FROM sync_errors WHERE id = ?', e.id);
+    }
+  });
+  return n;
+}
+
 export function pushed(seqs) {
   if (!seqs.length) return;
   tx(() => { for (const s of seqs) run('DELETE FROM outbox WHERE seq = ?', s); });
