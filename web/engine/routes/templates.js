@@ -54,7 +54,8 @@ export function ensureTemplates() {
 }
 
 // The variants every size × colour should have that are not there yet (never removes one).
-function makeVariants(t, { price, cost } = {}) {
+// (only: the sizes and colours just added — so a variant removed on purpose does not come back when the product is saved)
+function makeVariants(t, { price, cost, only = null } = {}) {
   const sizes = parse(t.sizes, []), colors = parse(t.colors, []).map((c) => c.name);
   const have = all('SELECT size, color FROM products WHERE template_id = ?', t.id);
   const has = (s, c) => have.some((v) => key(v.size) === key(s) && key(v.color) === key(c));
@@ -62,6 +63,7 @@ function makeVariants(t, { price, cost } = {}) {
   for (const c of colors.length ? colors : ['']) {
     for (const s of sizes.length ? sizes : ['']) {
       if (has(s, c)) continue;
+      if (only && !only.sizes.some((x) => key(x) === key(s)) && !only.colors.some((x) => key(x) === key(c))) continue;
       const dup = get("SELECT name FROM products WHERE name = ? COLLATE NOCASE AND IFNULL(size, '') = ? COLLATE NOCASE AND IFNULL(color, '') = ? COLLATE NOCASE", t.name, s, c);
       if (dup) continue;
       const id = D.newId();
@@ -167,7 +169,9 @@ route('PUT', '/api/templates/:id', ['add_items', 'buy'], ({ params, body, user }
         f.name, f.category, f.article_no, price, cost, body.active !== undefined ? f.active : v.active, now(), v.id);
     }
   }
-  const made = body.make_variants === false ? [] : makeVariants(get('SELECT * FROM product_templates WHERE id = ?', t.id));
+  const oldS = parse(t.sizes, []).map(key), oldC = parse(t.colors, []).map((c) => key(c.name));
+  const only = { sizes: JSON.parse(f.sizes).filter((x) => !oldS.includes(key(x))), colors: JSON.parse(f.colors).map((c) => c.name).filter((x) => !oldC.includes(key(x))) };
+  const made = body.make_variants === false ? [] : makeVariants(get('SELECT * FROM product_templates WHERE id = ?', t.id), { only });
   return { product: tplOut(get('SELECT * FROM product_templates WHERE id = ?', t.id), user), made: made.length };
 }));
 
@@ -216,4 +220,20 @@ route('POST', '/api/templates/:id/variants', ['add_items', 'buy'], ({ params, bo
     id, barcode, t.name, t.category, size, color, canSeeCost(user) && body.cost_price !== undefined && body.cost_price !== '' ? toMoney(body.cost_price) : t.cost_price,
     body.sale_price !== undefined && body.sale_price !== '' ? toMoney(body.sale_price) : t.sale_price, t.article_no, t.id, now());
   return get('SELECT * FROM products WHERE id = ?', id);
+}));
+
+// Remove a variant. One that is on no bill, purchase or transfer is deleted (its stock, if any, is taken out first,
+// so every place's count stays right); one with history is hidden instead (old bills keep showing it).
+route('DELETE', '/api/templates/:id/variants/:vid', ['add_items', 'buy'], ({ params, user }) => tx(() => {
+  const v = get('SELECT * FROM products WHERE id = ? AND template_id = ?', toInt(params.vid), toInt(params.id)) || fail(404, 'Variant not found');
+  const used = get('SELECT 1 AS x FROM sale_items WHERE product_id = ? UNION ALL SELECT 1 FROM purchase_items WHERE product_id = ? UNION ALL SELECT 1 FROM dispatch_items WHERE product_id = ? LIMIT 1', v.id, v.id, v.id);
+  const stock = all('SELECT * FROM stock WHERE product_id = ? AND qty <> 0', v.id);
+  if (used) {
+    run('UPDATE products SET active = 0, updated_at = ? WHERE id = ?', now(), v.id);
+    return { hidden: true, why: 'it is on bills, purchases or transfers' };
+  }
+  if (stock.length && !user.owner) fail(400, `${label(v)} still has ${stock.reduce((a, s) => a + s.qty, 0)} pieces: correct its stock to 0 first, or ask the owner.`);
+  for (const s2 of stock) D.moveStock(v.id, s2.location_id, -s2.qty, 'adjust', null, null, user.id, 'Variant removed');
+  run('DELETE FROM products WHERE id = ?', v.id);
+  return { deleted: true };
 }));

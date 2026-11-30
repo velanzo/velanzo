@@ -78,27 +78,48 @@ View('product/:id', {
         <div class="card">${pics.length ? `<div class="item-gallery" style="margin:0"><img class="ig-main" id="igMain" src="${esc(pics[0])}" alt="">
             ${pics.length > 1 ? `<div class="ig-thumbs">${pics.map((u, i) => `<img src="${esc(u)}" data-pic="${i}" class="${i === 0 ? 'on' : ''}" title="${esc(t.image_colors[i] || 'All colours')}" alt="" loading="lazy">`).join('')}</div>` : ''}</div>`
           : `<div class="item-gallery none" style="margin:0"><span class="muted">No pictures yet.</span>${canItems ? ' <button class="btn sm" id="picBtn2">Add pictures</button>' : ''}</div>`}</div>
-        <div class="card"><dl class="kv">
+        <div class="card"><h3 class="sec-h">${icon('box')} In Velanzo</h3><dl class="kv">
           <dt>Category</dt><dd>${esc(t.category || '—')}</dd>${t.article_no ? `<dt>Article no.</dt><dd class="mono">${esc(t.article_no)}</dd>` : ''}
-          <dt>Price</dt><dd><b>${money(t.sale_price)}</b>${w.compare_at ? ` <s class="muted">${money(w.compare_at)}</s>` : ''}${d.variants.some((v) => v.sale_price !== t.sale_price) ? ' <span class="muted small">(some variants have their own price)</span>' : ''}</dd>
-          ${t.cost_price != null && canSeeCost() ? `<dt>Cost price</dt><dd>${money(t.cost_price)}</dd>` : ''}
-          ${w.fit ? `<dt>Fit</dt><dd>${esc(w.fit)}</dd>` : ''}${w.dept ? `<dt>Department</dt><dd>${esc(w.dept)}</dd>` : ''}${w.badge ? `<dt>Badge</dt><dd><span class="pill">${esc(w.badge === 'new' ? 'New' : 'Sale')}</span></dd>` : ''}
+          <dt>Price</dt><dd><b>${money(t.sale_price)}</b>${d.variants.some((v) => v.sale_price !== t.sale_price) ? ' <span class="muted small">(some variants have their own price)</span>' : ''}</dd>
+          ${t.cost_price != null && canSeeCost() ? `<dt>Cost price</dt><dd>${money(t.cost_price)}${t.sale_price ? ` <span class="muted small">· profit ${money(t.sale_price - t.cost_price)} a piece</span>` : ''}</dd>` : ''}
           <dt>Sizes</dt><dd>${esc(t.sizes.join(', ') || '—')}</dd>
           <dt>Colours</dt><dd>${t.colors.length ? t.colors.map((c) => `<span class="swatch" style="background:${esc(c.hex || '#ddd')}"></span>${esc(c.name)}`).join(' &nbsp; ') : '—'}</dd>
           <dt>Pieces</dt><dd><b>${total}</b> · ${d.sold} sold</dd>
-          <dt>Website</dt><dd>${online ? '<span class="pill blue">Shown on the website</span>' : '<span class="muted">Not on the website</span>'}${t.web_id ? ' <span class="muted small">(linked)</span>' : ''}</dd>
           <dt>Status</dt><dd>${t.active ? '<span class="pill ok">In use</span>' : '<span class="pill">Hidden</span>'}</dd>
-        </dl>${w.description ? `<p style="margin:12px 0 0;white-space:pre-line">${esc(w.description)}</p>` : ''}</div>
+        </dl></div>
       </div>
+      <div class="card web-card" style="margin-top:16px"><h3 class="sec-h">${icon('cart')} On the website</h3><dl class="kv">
+          <dt>Shown</dt><dd>${online ? '<span class="pill blue">Shown on the website</span>' : '<span class="muted">Not on the website</span>'}${t.web_id ? ' <span class="muted small">(linked)</span>' : ''}</dd>
+          <dt>Price</dt><dd><b>${money(t.sale_price)}</b>${w.compare_at ? ` <s class="muted">${money(w.compare_at)}</s> <span class="pill">Save ${Math.round((1 - t.sale_price / w.compare_at) * 100)}%</span>` : ''}</dd>
+          <dt>Fit</dt><dd>${esc(w.fit || '—')}</dd><dt>Department</dt><dd>${esc(w.dept || '—')}</dd>
+          <dt>Badge</dt><dd>${w.badge ? `<span class="pill">${esc(w.badge === 'new' ? 'New' : 'Sale')}</span>` : '—'}</dd>
+          <dt>Sort position</dt><dd>${t.position || 0}</dd>
+          <dt>Description</dt><dd style="white-space:pre-line">${esc(w.description || '—')}</dd>
+        </dl></div>
       ${w.size_chart ? `<div class="card flush" style="margin-top:16px"><div style="padding:16px 18px 0"><h3>Size chart <span class="muted small">(inches)</span></h3></div><div class="table-wrap"><table class="tbl"><thead><tr>${w.size_chart.headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
         ${w.size_chart.rows.map((r) => `<tr>${r.map((c, i) => `<td${i ? ' class="r"' : ''}>${i ? esc(c) : `<b>${esc(c)}</b>`}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>` : ''}
       <div class="card flush" style="margin-top:16px"><div style="padding:16px 18px 0;display:flex;align-items:center;gap:10px"><h3 class="grow" style="margin:0">Variants (${d.variants.length})</h3>${canItems ? '<button class="btn sm ok" id="addStk">＋ Add stock</button>' : ''}</div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>Colour</th><th>Size</th><th>Barcode</th><th class="r">Price</th>${d.locations.map((l) => `<th class="r">${esc(l.name)}</th>`).join('')}${multi ? '<th class="r">Total</th>' : ''}</tr></thead><tbody>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>Colour</th><th>Size</th><th>Barcode</th><th class="r">Price</th>${d.locations.map((l) => `<th class="r">${esc(l.name)}</th>`).join('')}${multi ? '<th class="r">Total</th>' : ''}${canItems ? '<th></th>' : ''}</tr></thead><tbody>
           ${d.variants.map((v) => `<tr class="click${v.active ? '' : ' void'}" data-var="${v.id}"><td>${esc(v.color || '—')}</td><td><b>${esc(v.size || '—')}</b></td><td class="mono small">${esc(v.barcode)}</td>
             <td class="r nowrap">${money(v.sale_price)}${v.sale_price !== t.sale_price ? ' <span class="pill" title="This variant has its own price">own</span>' : ''}</td>
-            ${d.locations.map((l) => { const q = v.qty[l.id] || 0; return `<td class="r ${qtyClass(q)}">${q}</td>`; }).join('')}${multi ? `<td class="r"><b>${v.total}</b></td>` : ''}</tr>`).join('')}
+            ${d.locations.map((l) => { const q = v.qty[l.id] || 0; return `<td class="r ${qtyClass(q)}">${q}</td>`; }).join('')}${multi ? `<td class="r"><b>${v.total}</b></td>` : ''}${canItems ? `<td class="c">${v.active ? `<button class="icon-btn" data-rmvar="${v.id}" title="Remove this variant">✕</button>` : '<span class="pill">hidden</span>'}</td>` : ''}</tr>`).join('')}
         </tbody></table></div></div>`;
     el.addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-rmvar]');
+      if (rm) {
+        e.stopPropagation();
+        const v = d.variants.find((x) => x.id === Number(rm.dataset.rmvar));
+        const what = `${t.name} ${variantText(v)}`.trim();
+        (async () => {
+          if (!(await confirmBox(`Remove ${what}?\n\nIf it was never sold, bought or sent it is deleted${v.total ? ` (its ${v.total} pieces are taken out of stock)` : ''}. Otherwise it is hidden, so old bills still show it.`, { title: 'Remove variant', ok: 'Remove', danger: true }))) return;
+          const r = await busy(rm, () => DEL(`/api/templates/${t.id}/variants/${v.id}`));
+          if (!r) return;
+          ProductCache.invalidate();
+          toast(r.deleted ? `${what} removed` : `${what} is hidden (${r.why})`, 'ok', 5000);
+          after();
+        })();
+        return;
+      }
       const v = e.target.closest('[data-var]'); if (v) return go('products/' + v.dataset.var);
       const th = e.target.closest('[data-pic]');
       if (th) { $('#igMain', el).src = pics[+th.dataset.pic]; $$('.ig-thumbs img', el).forEach((x) => x.classList.toggle('on', x === th)); }
@@ -145,23 +166,27 @@ function openTemplateForm(t, variants = []) {
     const m = modal({
       title: t ? `Edit product: ${t.name}` : 'New product', size: 'wide',
       body: `<form id="tf" class="form-grid" autocomplete="off">
-        <label class="field full">Name *<input class="input" name="name" maxlength="120" value="${esc(t?.name || '')}" required></label>
+        <div class="full tf-sec"><h3>${icon('box')} In Velanzo</h3><span class="muted small">The shop: barcodes, stock, prices, cost and profit.</span></div>
+        <label class="field full">Name *<input class="input" name="name" maxlength="120" value="${esc(t?.name || '')}" required><span class="hint">Every variant has this name (also on the website).</span></label>
         <label class="field">Category<input class="input" name="category" maxlength="60" list="tfCats" value="${esc(t?.category || '')}"></label>
         <label class="field">Article no.<input class="input mono" name="article_no" maxlength="40" value="${esc(t?.article_no || '')}" placeholder="the style code, printed on labels"></label>
+        <label class="field">Price (${esc(App.settings.currency || 'Rs')}) *<input class="input num" name="sale_price" inputmode="decimal" value="${esc(t ? t.sale_price : '')}" required>
+          <span class="hint">${t && variants.some((v) => v.sale_price !== t.sale_price) ? 'Variants with their own price keep it. ' : ''}Also the website's price.</span></label>
+        ${canSeeCost() ? `<label class="field">Cost price<input class="input num" name="cost_price" inputmode="decimal" value="${esc(t?.cost_price ?? '')}"><span class="hint">Only in Velanzo (profit). Never on the website.</span></label>` : ''}
+        <label class="field full">Sizes (comma separated)<input class="input" name="sizes" value="${esc(t ? t.sizes.join(', ') : 'S, M, L, XL, XXL')}" placeholder="S, M, L, XL, XXL">
+          <span class="hint">Every size × colour becomes a variant with its own barcode. Taking a size off the list never deletes a variant.</span></label>
+        <div class="field full"><b>Colours</b> <span class="muted small">(the colour code is the swatch on the website)</span><div id="tfCols" class="tf-cols"></div><button type="button" class="btn sm" id="tfColAdd">＋ Add colour</button></div>
+        <label class="check full"><input type="checkbox" name="active" ${!t || t.active ? 'checked' : ''}> In use (untick to hide the product and its variants in Velanzo)</label>
+
+        <div class="full tf-sec web"><h3>${icon('cart')} On the website</h3><span class="muted small">What customers see. Nothing here changes stock, prices or bills in Velanzo.</span></div>
+        <label class="check full"><input type="checkbox" name="online" ${t?.online === 1 ? 'checked' : ''}> Show on the website</label>
         <label class="field">Fit / subtitle<input class="input" name="fit" maxlength="60" value="${esc(w.fit || '')}" placeholder="Regular Fit"></label>
         <label class="field">Department<input class="input" name="dept" maxlength="20" value="${esc(w.dept || (t ? '' : 'MEN'))}" placeholder="MEN"></label>
         <label class="field">Badge<select class="input" name="badge">${options([['', 'None'], ['new', 'New'], ['sale', 'Sale']], w.badge || '')}</select></label>
-        <label class="field">Price (${esc(App.settings.currency || 'Rs')}) *<input class="input num" name="sale_price" inputmode="decimal" value="${esc(t ? t.sale_price : '')}" required>
-          ${t && variants.some((v) => v.sale_price !== t.sale_price) ? '<span class="hint">Variants with their own price keep it.</span>' : ''}</label>
         <label class="field">Compare-at price<input class="input num" name="compare_at" inputmode="decimal" value="${esc(w.compare_at || '')}" placeholder="Higher than the price"><span class="hint">Above the price: the website shows “Save X%”.</span></label>
-        ${canSeeCost() ? `<label class="field">Cost price<input class="input num" name="cost_price" inputmode="decimal" value="${esc(t?.cost_price ?? '')}"></label>` : ''}
         <label class="field">Sort position<input class="input num" name="position" inputmode="numeric" value="${esc(t?.position ?? 0)}"><span class="hint">Lower comes first on the website.</span></label>
         <label class="field full">Description<textarea class="input" name="description" rows="3" maxlength="2000" placeholder="Shown on the product page">${esc(w.description || '')}</textarea></label>
-        <label class="field full">Sizes (comma separated)<input class="input" name="sizes" value="${esc(t ? t.sizes.join(', ') : 'S, M, L, XL, XXL')}" placeholder="S, M, L, XL, XXL">
-          <span class="hint">Every size × colour becomes a variant with its own barcode. Taking a size off the list never deletes a variant.</span></label>
         <div class="field full"><b>Size chart</b> <span class="muted small">(optional, inches — the columns are the sizes above)</span><div class="sc-wrap" id="tfSc"></div><button type="button" class="btn sm" id="tfScAdd">＋ Add row</button></div>
-        <div class="field full"><b>Colours</b><div id="tfCols" class="tf-cols"></div><button type="button" class="btn sm" id="tfColAdd">＋ Add colour</button></div>
-        <label class="check full"><input type="checkbox" name="active" ${!t || t.active ? 'checked' : ''}> In use (untick to hide the product and its variants)</label>
       </form><datalist id="tfCats"></datalist>`,
       footer: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="tfSave">${t ? 'Save product' : 'Make the product'}</button>`,
       onClose: () => resolve(saved),
@@ -208,6 +233,7 @@ function openTemplateForm(t, variants = []) {
       };
       if (canSeeCost()) body.cost_price = v.cost_price;
       const r = t ? await PUT('/api/templates/' + t.id, body) : await POST('/api/templates', body);
+      if ((t?.online === 1) !== !!v.online && (t || v.online)) r.product.online = (await PUT(`/api/templates/${r.product.id}/online`, { on: !!v.online })).on ? 1 : 0;
       ProductCache.invalidate();
       saved = r; m.close();
       toast(`${t ? 'Saved' : 'Product made'}${r.made ? ` — ${r.made} new variant${r.made === 1 ? '' : 's'} with ${r.made === 1 ? 'its' : 'their'} barcode` : ''}`, 'ok', 5000);

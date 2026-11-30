@@ -222,6 +222,13 @@ label.field > .input, label.field > select, label.field > textarea, label.field 
 .ig-thumbs { display: flex; flex-wrap: wrap; gap: 8px; max-width: 420px; }
 .ig-thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 2px solid transparent; }
 .ig-thumbs img.on { border-color: var(--accent); }
+.tf-sec { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; border-bottom: 2px solid var(--accent); padding-bottom: 6px; margin-top: 4px; }
+.tf-sec.web { border-color: #0ea5a4; margin-top: 18px; }
+.tf-sec h3, .sec-h { margin: 0; display: flex; align-items: center; gap: 7px; font-size: 15.5px; }
+.tf-sec h3 svg, .sec-h svg { width: 18px; height: 18px; color: var(--accent); }
+.tf-sec.web h3 svg, .web-card .sec-h svg { color: #0ea5a4; }
+.sec-h { margin-bottom: 10px; }
+.web-card { border-top: 3px solid #0ea5a4; }
 .swatch { display: inline-block; width: 13px; height: 13px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .15); vertical-align: -2px; margin-right: 5px; }
 .tf-cols { display: grid; gap: 6px; margin: 6px 0 8px; max-width: 520px; }
 .tf-col { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; align-items: center; }
