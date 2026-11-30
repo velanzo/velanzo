@@ -318,7 +318,8 @@ const REPORT_RENDER = {
       ${sub === 'done'
         ? (r.done.length ? `<div class="card flush check-list">${r.done.map(doneRow).join('')}</div>` : '<div class="card empty">Nothing marked done yet.</div>')
         : r.open.length ? `
-          <p class="muted" style="margin:0 0 12px">Look at each one (click it to open it). When you have dealt with it, or it is fine, press <b>Done</b>: it leaves this list on every computer.</p>
+          <div class="att-head"><p class="muted" style="margin:0">Look at each one (click it to open it). When you have dealt with it, or it is fine, press <b>Done</b>: it leaves this list on every computer.</p>
+            <button class="btn ok" id="attAllDone">${icon('check')} All done (${r.open.length})</button></div>
           ${high.length ? `<div class="card flush check-list"><div class="card-head pad"><h3>Need attention (${high.length})</h3></div>${high.map((i) => checkRow(i, { doneBtn: true })).join('')}</div>` : ''}
           ${look.length ? `<div class="card flush check-list" style="margin-top:16px"><div class="card-head pad"><h3>Worth a look (${look.length})</h3></div>${look.map((i) => checkRow(i, { doneBtn: true })).join('')}</div>` : ''}`
         : `<div class="card empty-good"><div class="eg-ic">${icon('check')}</div><b>All dealt with</b><div class="muted">Nothing unusual is waiting. New things show up here by themselves.</div></div>`}`;
@@ -334,6 +335,14 @@ const REPORT_RENDER = {
         d.closest('.check-row').classList.add('gone');
         toast('Done — taken off the list', 'ok');
         setTimeout(() => { REPORT_RENDER.attention(box, q); paintAttentionBadge(document, q); }, 260);
+        return;
+      }
+      if (e.target.closest('#attAllDone')) {
+        const b = e.target.closest('#attAllDone');
+        if (!(await confirmBox(`Mark all ${r.open.length} as done?\n\nThey leave this list on every computer (you can still see them under Done${isAdmin() ? ', and undo one there' : ''}).`, { title: 'All done', ok: 'Yes, all done' }))) return;
+        const res = await busy(b, () => POST('/api/attention/done-all', { items: r.open.map((i) => ({ key: i.key, kind: i.kind, title: i.title })) }));
+        toast(`Done — ${res?.done ?? r.open.length} taken off the list`, 'ok');
+        REPORT_RENDER.attention(box, q); paintAttentionBadge(document, q);
         return;
       }
       const u = e.target.closest('[data-undo]');

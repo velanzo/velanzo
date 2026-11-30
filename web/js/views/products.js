@@ -340,6 +340,52 @@ async function askLabels(list) {
   if (await confirmBox(`Print barcode labels for the ${list.length} new item${list.length > 1 ? 's' : ''} now?\nThey were added to the label list.`, { title: 'Barcode labels', ok: 'Go to labels' })) go('labels');
 }
 
+// "Website details": what the website shows besides name, price, sizes, colours and pictures.
+// Saved on every size and colour of the item; sent to the website with the next update.
+async function openWebDetails(p, done) {
+  let w = {};
+  try { w = JSON.parse(p.web || '{}') || {}; } catch { w = {}; }
+  const rows = (await GET('/api/stock', { q: p.name, zero: 1, hidden: 1 })).rows.filter((r) => r.name.toLowerCase() === p.name.toLowerCase());
+  const order = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL', 'XXXL', '4XL'];
+  const rank = (s) => { const i = order.indexOf(String(s).toUpperCase()); return i < 0 ? 100 : i; };
+  const sizes = [...new Set(rows.map((r) => r.size).filter(Boolean))].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b), undefined, { numeric: true }));
+  const cols = sizes.length ? sizes : ['Size'];
+  const old = w.size_chart && Array.isArray(w.size_chart.rows) ? w.size_chart : null;
+  let sc = old ? old.rows.map((r) => ({ label: r[0] || '', vals: Object.fromEntries(old.headers.slice(1).map((h, i) => [h, r[i + 1] || ''])) })) : [];
+  const scHtml = () => sc.length ? `<table class="tbl sc-tbl"><thead><tr><th>Description</th>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}<th></th></tr></thead><tbody>
+    ${sc.map((r, i) => `<tr data-r="${i}"><td><input class="input sm" data-k="label" value="${esc(r.label)}" placeholder="e.g. Chest" maxlength="40"></td>${cols.map((c) => `<td><input class="input sm" data-k="${esc(c)}" value="${esc(r.vals[c] || '')}" maxlength="12"></td>`).join('')}<td><button type="button" class="btn sm danger" data-del="${i}" title="Remove row">✕</button></td></tr>`).join('')}
+    </tbody></table>` : '<p class="muted small" style="margin:4px 0 8px">No size chart. Press “Add row” to make one (Length, Chest, Shoulder…).</p>';
+  const m = modal({
+    title: `Website details — ${p.name}`, size: 'wide',
+    body: `<p class="muted small" style="margin-top:0">Shown on the website for every size and colour of ${esc(p.name)}. Name, price, sizes, colours, stock and pictures come from Velanzo by themselves.</p>
+      <form id="wdForm" class="form-grid">
+        <label class="field full">Description<textarea class="input" name="description" rows="4" maxlength="2000" placeholder="Shown on the product page">${esc(w.description || '')}</textarea></label>
+        <label class="field">Fit / subtitle<input class="input" name="fit" maxlength="60" placeholder="Regular Fit" value="${esc(w.fit || '')}"></label>
+        <label class="field">Department<input class="input" name="dept" maxlength="20" placeholder="MEN" value="${esc(w.dept || '')}"></label>
+        <label class="field">Badge<select class="input" name="badge">${options([['', 'None'], ['new', 'New arrival'], ['sale', 'Sale']], w.badge || '')}</select></label>
+        <label class="field">Compare-at price (was)<input class="input" name="compare_at" type="number" min="0" step="1" placeholder="Higher than the price" value="${w.compare_at || ''}"><span class="muted small">Above the price shows a “Save X%” badge.</span></label>
+        <div class="field full"><b>Size chart</b> <span class="muted small">(optional, inches — columns are this item's sizes)</span>
+          <div class="sc-wrap" id="wdSc">${scHtml()}</div>
+          <button type="button" class="btn sm" id="wdAdd">＋ Add row</button></div>
+      </form>`,
+    footer: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="wdSave">Save</button>',
+  });
+  const read = () => { m.$$('#wdSc tr[data-r]').forEach((tr) => { const r = sc[+tr.dataset.r]; tr.querySelectorAll('input').forEach((inp) => { if (inp.dataset.k === 'label') r.label = inp.value; else r.vals[inp.dataset.k] = inp.value; }); }); };
+  const paint = () => { m.$('#wdSc').innerHTML = scHtml(); };
+  m.$('#wdAdd').addEventListener('click', () => { read(); sc.push({ label: '', vals: {} }); paint(); const ins = m.$$('#wdSc tr[data-r]'); ins[ins.length - 1]?.querySelector('input')?.focus(); });
+  m.$('#wdSc').addEventListener('click', (e) => { const d = e.target.closest('[data-del]'); if (!d) return; read(); sc.splice(+d.dataset.del, 1); paint(); });
+  m.$('#wdSave').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    read();
+    const v = formValues(m.$('#wdForm'));
+    const chartRows = sc.map((r) => [r.label.trim(), ...cols.map((c) => String(r.vals[c] || '').trim())]).filter((r) => r.some(Boolean));
+    await PUT(`/api/products/${p.id}/web`, { ...v, size_chart: chartRows.length ? { headers: ['Description', ...cols], rows: chartRows } : null });
+    m.close();
+    toast(`Website details saved for ${p.name}${p.online === 1 ? '' : ' — switch on “Show on website” to show it'}`, 'ok', 5000);
+    if (typeof Website !== 'undefined' && Website.connected()) Website.updateCatalog().catch(() => {});
+    done && done();
+  }));
+}
+
 View('products/:id', {
   title: 'Item details',
   nav: 'stock',
@@ -351,7 +397,7 @@ View('products/:id', {
     const pics = itemPics(p);
     const canItems = can('add_items') || can('buy');
     const online = p.online === 1;
-    setActions(`<a class="btn" href="#/stock">← Stock</a>${canItems ? `<button class="btn${online ? ' ok' : ''}" id="webBtn" title="Show this item (every size and colour) on the website">${online ? '✓ On the website' : 'Show on website'}</button>` : ''}${canItems ? '<button class="btn" id="picBtn">Pictures</button><button class="btn ok" id="addStk">＋ Add stock</button>' : ''}<button class="btn" id="adjBtn">Correct stock</button><button class="btn" id="lblBtn">${icon('printer')} Labels</button><button class="btn primary" id="editBtn">Edit</button>`);
+    setActions(`<a class="btn" href="#/stock">← Stock</a>${canItems ? `<button class="btn${online ? ' ok' : ''}" id="webBtn" title="Show this item (every size and colour) on the website">${online ? '✓ On the website' : 'Show on website'}</button>` : ''}${canItems ? '<button class="btn" id="webDetBtn" title="Description, fit, size chart … shown on the website">Website details</button><button class="btn" id="picBtn">Pictures</button><button class="btn ok" id="addStk">＋ Add stock</button>' : ''}<button class="btn" id="adjBtn">Correct stock</button><button class="btn" id="lblBtn">${icon('printer')} Labels</button><button class="btn primary" id="editBtn">Edit</button>`);
     el.innerHTML = `
       ${pics.length ? `<div class="card item-gallery"><img class="ig-main" id="igMain" src="${esc(pics[0])}" alt="">
         ${pics.length > 1 ? `<div class="ig-thumbs">${pics.map((u, i) => `<img src="${esc(u)}" data-pic="${i}" class="${i === 0 ? 'on' : ''}" alt="" loading="lazy">`).join('')}</div>` : ''}</div>`
@@ -361,7 +407,7 @@ View('products/:id', {
           <dl class="kv grow"><dt>Barcode</dt><dd class="mono">${esc(p.barcode)}</dd>${p.article_no ? `<dt>Article number</dt><dd class="mono">${esc(p.article_no)}</dd>` : ''}<dt>Category</dt><dd>${esc(p.category || '—')}</dd><dt>Size</dt><dd>${esc(p.size || '—')}</dd><dt>Colour</dt><dd>${esc(p.color || '—')}</dd>
             <dt>Cost price</dt><dd>${money(p.cost_price)}</dd><dt>Sale price</dt><dd><b>${money(p.sale_price)}</b></dd>
             <dt>Profit per piece</dt><dd>${money(p.sale_price - p.cost_price)} ${p.sale_price ? `<span class="muted">(${Math.round(((p.sale_price - p.cost_price) / p.sale_price) * 100)}%)</span>` : ''}</dd>
-            <dt>Total sold</dt><dd>${d.sold} pieces</dd><dt>Status</dt><dd>${p.active ? '<span class="pill ok">In use</span>' : '<span class="pill">Hidden</span>'}</dd></dl>
+            <dt>Total sold</dt><dd>${d.sold} pieces</dd>${(() => { let w = null; try { w = JSON.parse(p.web || 'null'); } catch { /* none */ } return w && (w.description || w.fit || w.size_chart) ? `<dt>On the website</dt><dd>${esc([w.fit, w.dept, w.badge === 'new' ? 'New arrival' : w.badge === 'sale' ? 'Sale' : '', w.compare_at ? `was ${money(w.compare_at)}` : '', w.size_chart ? 'size chart' : ''].filter(Boolean).join(' · ') || 'description')}</dd>` : ''; })()}<dt>Status</dt><dd>${p.active ? '<span class="pill ok">In use</span>' : '<span class="pill">Hidden</span>'}</dd></dl>
           <div>${labelPreviewHtml(p)}</div></div></div>
         <div class="card flush"><div style="padding:18px 18px 0"><h3>Stock now</h3></div><table class="tbl"><thead><tr><th>Location</th><th class="r">Pieces</th></tr></thead><tbody>
           ${d.stock.map((s) => `<tr><td>${esc(s.name)} <span class="pill">${s.type}</span></td><td class="r ${qtyClass(s.qty)}"><b>${s.qty}</b></td></tr>`).join('')}</tbody>
@@ -384,6 +430,7 @@ View('products/:id', {
       if (typeof Website !== 'undefined' && Website.connected()) Website.updateCatalog().catch(() => {});
       router();
     }));
+    $('#webDetBtn')?.addEventListener('click', () => openWebDetails(p, () => router()));
     $('#picBtn')?.addEventListener('click', pick);
     $('#picBtn2', el)?.addEventListener('click', pick);
     $('.ig-thumbs', el)?.addEventListener('click', (e) => {

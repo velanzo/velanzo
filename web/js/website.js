@@ -82,6 +82,10 @@ const Website = (() => {
   }
   const order = async (id) => q(client().from('orders').select('*, order_items(*)').eq('id', id).single());
   const setOrder = async (id, fields) => q(client().from('orders').update(fields).eq('id', id).select('*, order_items(*)').single());
+  async function deleteOrder(id) {
+    const gone = await q(client().from('orders').delete().eq('id', id).select('id'));
+    if (!gone || !gone.length) throw new Error('The website did not delete this order (its admin login may not be allowed to delete orders).');
+  }
   // Which orders have a bill in Velanzo: { "VZ-…": { id, bill_no, status } }
   const billed = (list) => POST('/api/online/billed', { refs: list.map((o) => o.order_number) });
   const lineKey = (it) => [it.name, it.size, it.color].map((x) => String(x || '').trim().toLowerCase()).join('|');
@@ -123,5 +127,5 @@ const Website = (() => {
     setTimeout(tick, 15000);
   }
 
-  return { connected, conf, connect, disconnect, findConfig, orders, newCount, order, setOrder, billed, updateCatalog, start, status: () => st, STATUSES, OPEN };
+  return { connected, conf, connect, disconnect, findConfig, orders, newCount, order, setOrder, deleteOrder, billed, updateCatalog, start, status: () => st, STATUSES, OPEN };
 })();

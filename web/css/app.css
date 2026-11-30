@@ -561,7 +561,8 @@ h3 > svg { width: 20px; height: 20px; vertical-align: -4px; margin-right: 4px; c
   .tabnav > a span:not(.badge) { display: inline; }
   .hb-row { grid-template-columns: minmax(90px, 40%) 1fr auto; gap: 8px; }
   .page-head h1 { font-size: 22px; }
-  .more-list { position: fixed; top: auto; left: 12px; right: 12px; }
+  .user-menu .more-list { position: fixed; top: auto; left: 12px; right: 12px; }
+  #moreMenu > .more-list { max-width: calc(100vw - 16px); }
   .uname { display: none; }
   .page-head { padding: 14px 16px 2px; }
   .view { padding: 10px 16px 32px; }
@@ -814,3 +815,9 @@ tr.del-on > td { background: #fdecec !important; }
 
 
 @media print { .shell.reporter .tabnav { display: none !important; } }
+
+/* More: drawn over the page so a sideways-scrolling menu bar cannot clip it (placed by placeMore() in core.js) */
+#moreMenu > .more-list { position: fixed; right: auto; overflow-y: auto; }
+.att-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+.sc-wrap { overflow-x: auto; margin: 6px 0 8px; }
+.sc-tbl td { padding: 4px; } .sc-tbl input.input.sm { min-width: 56px; text-align: center; } .sc-tbl td:first-child input { min-width: 110px; text-align: left; }

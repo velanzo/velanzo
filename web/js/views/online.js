@@ -13,6 +13,32 @@ const onDay = (iso) => { const d = new Date(iso); return isNaN(d) ? todayStr() :
 const onWhen = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : fmtDT(`${ymd(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`); };
 const onItemsTotal = (o) => (o.order_items || []).reduce((a, i) => a + i.qty * i.price, 0);
 
+// The steps of a website order: New -> Confirmed -> Shipped -> Delivered (Cancel and Delete at any time).
+const ON_NEXT = { pending: ['confirmed', '✓ Confirm'], confirmed: ['shipped', 'Mark shipped'], shipped: ['delivered', 'Mark delivered'] };
+const onBillLoc = () => App.locations.find((l) => l.id === Number(App.settings.website_location)) || App.locations.find((l) => l.active && l.type === 'shop');
+async function onSetStatus(o, to, bill) {
+  const billed = bill && bill.status === 'done';
+  const loc = onBillLoc();
+  if (to === 'cancelled') {
+    if (!(await confirmBox(`Cancel order ${o.order_number}?${billed ? `\n\nIts bill ${bill.bill_no} is cancelled too: the pieces go back into ${loc?.name || 'stock'}.` : ''}`, { title: 'Cancel the order', ok: 'Cancel order', danger: true }))) return false;
+    if (billed) await POST(`/api/sales/${bill.id}/void`, { reason: `Website order ${o.order_number} cancelled` });
+  }
+  await Website.setOrder(o.id, { status: to });
+  toast(`Order ${o.order_number}: ${Website.STATUSES.find(([k]) => k === to)[1]}`, 'ok');
+  Website.updateCatalog().catch(() => {});
+  return true;
+}
+async function onDelete(o, bill) {
+  const billed = bill && bill.status === 'done';
+  const loc = onBillLoc();
+  if (!(await confirmBox(`Delete order ${o.order_number} for good?\n\nIt is removed from the website${billed ? ` and its bill ${bill.bill_no} is cancelled: the pieces go back into ${loc?.name || 'stock'}` : ''}. This cannot be undone.`, { title: 'Delete the order', ok: 'Delete order', danger: true }))) return false;
+  if (billed) await POST(`/api/sales/${bill.id}/void`, { reason: `Website order ${o.order_number} deleted` });
+  await Website.deleteOrder(o.id);
+  toast(`Order ${o.order_number} deleted`, 'ok');
+  Website.updateCatalog().catch(() => {});
+  return true;
+}
+
 // Connecting this computer to the website (Settings → Website, or the Online orders page when it is not connected yet).
 function websiteConnectHtml() {
   return `<form id="wcForm" class="form-grid" autocomplete="on">
@@ -66,17 +92,29 @@ View('online', {
       if (st.tab === 'open') list = list.filter((o) => Website.OPEN.includes(o.status));
       const bills = list.length ? await Website.billed(list) : {};
       if (!el.isConnected) return;
-      $('#onList', el).innerHTML = list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Placed</th><th>Customer</th><th class="r">Pieces</th><th class="r">Total</th><th>Payment</th><th>Bill</th><th>Status</th></tr></thead><tbody>
+      shown = list; shownBills = bills;
+      $('#onList', el).innerHTML = list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Placed</th><th>Customer</th><th class="r">Pieces</th><th class="r">Total</th><th>Payment</th><th>Bill</th><th>Status</th><th></th></tr></thead><tbody>
         ${list.map((o) => { const b = bills[o.order_number]; return `<tr class="click" data-id="${esc(o.id)}"><td><b>${esc(o.order_number)}</b></td><td class="nowrap">${esc(onWhen(o.created_at))}</td>
           <td>${esc(o.customer_name)}<div class="muted small">${esc([o.city, o.phone].filter(Boolean).join(' · '))}</div></td>
           <td class="r">${(o.order_items || []).reduce((a, i) => a + i.qty, 0)}</td><td class="r"><b>${money(o.total)}</b></td>
           <td>${onPay(o)} ${o.paid ? '<span class="pill ok">Paid</span>' : '<span class="pill">Not paid</span>'}</td>
-          <td>${b && b.status === 'done' ? `<span class="pill ok">${esc(b.bill_no)}</span>` : '<span class="muted">—</span>'}</td><td>${onStatusPill(o.status)}</td></tr>`; }).join('')}
+          <td>${b && b.status === 'done' ? `<span class="pill ok">${esc(b.bill_no)}</span>` : '<span class="muted">—</span>'}</td><td>${onStatusPill(o.status)}</td><td class="r nowrap">${ON_NEXT[o.status] ? `<button class="btn sm ${o.status === 'pending' ? 'ok' : ''}" data-next="${esc(o.id)}">${ON_NEXT[o.status][1]}</button>` : ''}</td></tr>`; }).join('')}
         </tbody></table></div>`
         : `<div class="empty">${st.tab === 'open' ? 'Nothing to do: no new, confirmed or shipped orders.' : 'No orders here.'}</div>`;
     }
     $('#onTabs', el).addEventListener('click', (e) => { const a = e.target.closest('[data-t]'); if (a) { e.preventDefault(); st.tab = a.dataset.t; load(); } });
-    $('#onList', el).addEventListener('click', (e) => { const r = e.target.closest('[data-id]'); if (r) go('online/' + r.dataset.id); });
+    let shown = [], shownBills = {};
+    $('#onList', el).addEventListener('click', async (e) => {
+      const n = e.target.closest('[data-next]');
+      if (n) {
+        e.stopPropagation();
+        const o = shown.find((x) => String(x.id) === n.dataset.next);
+        if (!o || !ON_NEXT[o.status]) return;
+        await busy(n, () => onSetStatus(o, ON_NEXT[o.status][0], shownBills[o.order_number]));
+        return load();
+      }
+      const r = e.target.closest('[data-id]'); if (r) go('online/' + r.dataset.id);
+    });
     await load();
   },
 });
@@ -92,11 +130,15 @@ View('online/:id', {
     const billed = bill && bill.status === 'done';
     const items = o.order_items || [];
     const match = await POST('/api/online/match', { items: items.map((i) => ({ name: i.name, size: i.size, color: i.color })) });
-    const loc = App.locations.find((l) => l.id === Number(App.settings.website_location)) || App.locations.find((l) => l.active && l.type === 'shop');
+    const loc = onBillLoc();
     const canBill = can('sell') && (isAdmin() || App.user.location_id === loc?.id);
     setTitle(`Online order ${o.order_number}`);
+    const next = ON_NEXT[o.status];
     setActions(`<a class="btn" href="#/online">← Online orders</a>
-      <select class="input" id="onStatus" style="width:auto">${options(Website.STATUSES, o.status)}</select>
+      ${next ? `<button class="btn ${o.status === 'pending' ? 'ok' : 'primary'}" id="onNext">${next[1]}</button>` : ''}
+      ${o.status !== 'cancelled' ? '<button class="btn" id="onCancel">Cancel order</button>' : ''}
+      <button class="btn danger" id="onDelete">${icon('trash')} Delete</button>
+      <select class="input" id="onStatus" style="width:auto" title="Set the status by hand (to correct a mistake)">${options(Website.STATUSES, o.status)}</select>
       ${billed ? `<button class="btn" id="onBill">${icon('file')} Bill ${esc(bill.bill_no)}</button>` : o.status !== 'cancelled' && canBill ? `<button class="btn ok" id="onPaid">✓ Paid — make the bill</button>` : ''}`);
     const fee = o.shipping_fee || 0, sub = onItemsTotal(o);
     el.innerHTML = `
@@ -117,15 +159,13 @@ View('online/:id', {
 
     $('#onStatus').addEventListener('change', async (e) => {
       const to = e.target.value;
-      if (to === 'cancelled') {
-        if (!(await confirmBox(`Cancel order ${o.order_number}?${billed ? `\n\nIts bill ${bill.bill_no} is cancelled too: the pieces go back into ${loc?.name || 'stock'}.` : ''}`, { title: 'Cancel the order', ok: 'Cancel order', danger: true }))) { e.target.value = o.status; return; }
-        if (billed) await POST(`/api/sales/${bill.id}/void`, { reason: `Website order ${o.order_number} cancelled` });
-      }
-      try { await Website.setOrder(o.id, { status: to }); } catch (err) { e.target.value = o.status; return toast(err.message, 'error'); }
-      toast(`Order ${o.order_number}: ${Website.STATUSES.find(([k]) => k === to)[1]}`, 'ok');
-      Website.updateCatalog().catch(() => {});
+      try { if (!(await onSetStatus(o, to, bill))) { e.target.value = o.status; return; } }
+      catch (err) { e.target.value = o.status; return toast(err.message, 'error'); }
       router();
     });
+    $('#onNext')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { if (await onSetStatus(o, next[0], bill)) router(); }));
+    $('#onCancel')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { if (await onSetStatus(o, 'cancelled', bill)) router(); }));
+    $('#onDelete').addEventListener('click', (e) => busy(e.currentTarget, async () => { if (await onDelete(o, bill)) go('online'); }));
     $('#onBill')?.addEventListener('click', () => showBill(bill.id));
     $('#onPaid')?.addEventListener('click', async () => {
       const lines = items.map((it, i) => ({ it, pid: Number($(`[data-line="${i}"]`, el)?.value || match[i].product_id) || null }));

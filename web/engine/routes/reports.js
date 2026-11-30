@@ -271,6 +271,20 @@ route('POST', '/api/attention/done', 'reports', ({ body, user }) => D.tx(() => {
     D.newId(), k, str(body.kind, 60), str(body.title, 300), str(body.note, 300), user.id, D.now());
   return { ok: true };
 }));
+// All done: every thing on the list at once (the list the person is looking at).
+route('POST', '/api/attention/done-all', 'reports', ({ body, user }) => D.tx(() => {
+  needPerm(user, 'see_cost', 'Seeing these checks');
+  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 1000);
+  let n = 0;
+  for (const it of items) {
+    const k = str(it && it.key, 400);
+    if (!k || get('SELECT 1 AS x FROM checks_done WHERE k = ?', k)) continue;
+    D.run('INSERT INTO checks_done(id, k, kind, title, note, user_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)',
+      D.newId(), k, str(it.kind, 60), str(it.title, 300), str(body.note, 300), user.id, D.now());
+    n++;
+  }
+  return { ok: true, done: n };
+}));
 // Not done after all: it comes back on the list (the owner only).
 route('POST', '/api/attention/undo', 'owner', ({ body }) => D.tx(() => {
   const k = str(body.key, 400) || fail(400, 'Which one?');

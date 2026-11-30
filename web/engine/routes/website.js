@@ -30,6 +30,40 @@ route('PUT', '/api/products/:id/online', ['add_items', 'buy'], ({ params, body }
   return { on: !!on, updated: ids.length };
 }));
 
+// "Website details" of an item: what the website shows besides name, price, sizes, colours and pictures.
+const BADGES = ['', 'new', 'sale'];
+export function cleanWeb(b = {}) {
+  const txt = (v, n) => String(v ?? '').replace(/\s+$/g, '').slice(0, n);
+  const cmp = Math.round(Number(b.compare_at) || 0);
+  const out = {
+    description: txt(b.description, 2000).trim(),
+    fit: txt(b.fit, 60).trim(),
+    dept: txt(b.dept, 20).trim().toUpperCase(),
+    badge: BADGES.includes(String(b.badge || '')) ? String(b.badge || '') : '',
+    compare_at: cmp > 0 ? cmp : null,
+    size_chart: null,
+  };
+  const sc = b.size_chart;
+  if (sc && Array.isArray(sc.headers) && Array.isArray(sc.rows)) {
+    const headers = sc.headers.slice(0, 13).map((h) => txt(h, 20).trim());
+    const rows = sc.rows.slice(0, 30).map((r) => headers.map((_, i) => txt(Array.isArray(r) ? r[i] : '', 40).trim()))
+      .filter((r) => r.some(Boolean));
+    if (rows.length && headers.length > 1) out.size_chart = { headers, rows };
+  }
+  return out;
+}
+export const webOf = (p) => { try { const v = JSON.parse(p.web || 'null'); return v && typeof v === 'object' ? v : null; } catch { return null; } };
+route('PUT', '/api/products/:id/web', ['add_items', 'buy'], ({ params, body }) => tx(() => {
+  const p = get('SELECT * FROM products WHERE id = ?', toInt(params.id)) || fail(404, 'Item not found');
+  const w = cleanWeb(body || {});
+  const price = toInt(get('SELECT MIN(sale_price) AS m FROM products WHERE name = ? COLLATE NOCASE AND sale_price > 0', p.name)?.m);
+  if (w.compare_at && price && w.compare_at <= price) fail(400, `The "was" price must be higher than the price (${price}).`);
+  const json = JSON.stringify(w);
+  const ids = all('SELECT id FROM products WHERE name = ? COLLATE NOCASE', p.name).map((r) => r.id);
+  for (const id of ids) run('UPDATE products SET web = ?, updated_at = ? WHERE id = ? AND IFNULL(web, \'\') <> ?', json, now(), id, json);
+  return { ...w, updated: ids.length };
+}));
+
 // ---------- What the website should show ----------
 const HEX = {
   black: '#1a1a1a', white: '#f5f5f5', grey: '#8a8d93', gray: '#8a8d93', 'h-grey': '#9a9ca1', 'heather grey': '#9a9ca1', charcoal: '#3a3d42',
@@ -80,8 +114,9 @@ export function catalog(reserved = {}) {
       for (const c of rest) c.list.forEach((u, j) => { images.push(u); imageColors.push({ color: c.color, main: Math.min(j, main.list.length - 1) }); });
     }
     const stock = inStock.reduce((a, r) => a + r.free, 0);
+    const web = webOf(live.find((r) => webOf(r)) || {}) ;
     out.push({
-      name: first.name, show: true, category: first.category || '', price: prices.length ? Math.min(...prices) : 0,
+      name: first.name, show: true, category: first.category || '', price: prices.length ? Math.min(...prices) : 0, web,
       sizes, colors, images, image_colors: imageColors, stock,
       variants: live.map((r) => ({ id: r.id, size: r.size || '', color: r.color || '', price: r.sale_price, qty: r.qty, free: r.free })),
     });
@@ -116,6 +151,13 @@ export function plan({ site_products = [], site_categories = [], reserved = {} }
       sizes: p.sizes, colors: p.colors.map((c) => ({ name: c, hex: oldHex.get(c.toLowerCase()) || hexFor(c) })),
       stock: p.stock, sold_out: p.stock <= 0, active: true,
     };
+    // website details only when they were filled in Velanzo (otherwise what was typed on the website stays)
+    if (p.web) {
+      const w = p.web;
+      Object.assign(want, { description: w.description || '', fit: w.fit || '', badge: w.badge || null, size_chart: w.size_chart || null });
+      if (w.dept) want.dept = w.dept;
+      want.compare_at = w.compare_at && w.compare_at > want.price ? w.compare_at : null;
+    }
     // pictures only when Velanzo has some (a product with pictures added on the website keeps them)
     if (p.images.length) { want.images = p.images; want.image_colors = p.image_colors; }
     if (!site) { create.push(want); continue; }

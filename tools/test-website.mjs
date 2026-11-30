@@ -55,6 +55,21 @@ pl = await call('POST', '/api/website/plan', { site_products: [site], site_categ
 ok(pl.create.length === 0 && pl.update.length === 1 && Object.keys(pl.update[0].fields).sort().join() === 'name,price', 'an existing website product: only the name spelling and the price change');
 ok(!('colors' in pl.update[0].fields) && !('description' in pl.update[0].fields), 'colour codes and the description set on the website are kept');
 
+// website details typed in Velanzo go to the website (every size and colour gets them)
+const wd = await call('PUT', `/api/products/${sG.id}/web`, { description: '  Soft fleece.  ', fit: 'Relaxed Fit', dept: 'men', badge: 'new', compare_at: 2500,
+  size_chart: { headers: ['Description', 'M', 'L'], rows: [['Chest', '22', '23'], ['', '', ''], ['Length', '27', '28']] } });
+ok(wd.updated >= 2 && D.all('SELECT web FROM products WHERE name = ?', 'Sweat Shirt').every((r) => JSON.parse(r.web).fit === 'Relaxed Fit'), 'website details saved on every size and colour');
+ok(wd.dept === 'MEN' && wd.description === 'Soft fleece.' && wd.size_chart.rows.length === 2, 'details cleaned: department in capitals, empty size-chart rows dropped');
+let badCmp = null; try { await call('PUT', `/api/products/${sG.id}/web`, { compare_at: 10 }); } catch (e) { badCmp = e; }
+ok(badCmp && badCmp.status === 400, 'a "was" price below the price is refused');
+pl = await call('POST', '/api/website/plan', { site_products: [site], site_categories: [] });
+const f = pl.update[0].fields;
+ok(f.description === 'Soft fleece.' && f.fit === 'Relaxed Fit' && f.dept === 'MEN' && f.badge === 'new' && f.compare_at === 2500 && f.size_chart.rows[1][0] === 'Length', 'the website gets the description, fit, department, badge, "was" price and size chart');
+await call('PUT', `/api/products/${sG.id}/web`, {});
+pl = await call('POST', '/api/website/plan', { site_products: [{ ...site, ...f }], site_categories: [] });
+ok(pl.update[0] && pl.update[0].fields.description === '' && pl.update[0].fields.size_chart === null, 'details cleared in Velanzo are cleared on the website');
+D.run('UPDATE products SET web = NULL WHERE name = ?', 'Sweat Shirt');
+
 // switched off: the website hides it; a website product Velanzo never sent is left alone
 await call('PUT', `/api/products/${sG.id}/online`, { on: false });
 pl = await call('POST', '/api/website/plan', { site_products: [site, { id: 'u-2', name: 'Website Only Tee', active: true }], site_categories: [] });

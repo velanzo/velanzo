@@ -118,7 +118,13 @@ export function createCloud() {
       st.lastSync = localNow();
       st.problem = null;
       if (out && out.reset) toast('This device downloaded everything again.');
-      if (out && out.refused) toast(`${out.refused} change${out.refused > 1 ? 's were' : ' was'} not accepted by the cloud: ${out.refusedMessages[0]}`, 'error', 9000);
+      if (out && out.refused) {
+        const m = String(out.refusedMessages[0] || '');
+        const why = /unknown kind of record/i.test(m)
+          ? 'the cloud database is not up to date yet. The owner must run supabase/UPDATE-ALL.sql once in Supabase (SQL Editor), then press Refresh.'
+          : m;
+        toast(`${out.refused} change${out.refused > 1 ? 's were' : ' was'} not accepted by the cloud: ${why}`, 'error', 12000);
+      }
       if (out && out.changed) { ProductCache.invalidate(); await remoteChanged(out.tables); }
       return out;
     } catch (e) {

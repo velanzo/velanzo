@@ -382,8 +382,8 @@ function navHtml() {
   const base = visible.filter((n) => n.href !== 'training' && n.href !== 'delete'); // Training and Delete always live under More
   const mainList = MAIN_TABS[isAdmin() ? 'owner' : 'staff'];
   const wide = base.length <= 7 ? base : base.filter((n) => mainList.includes(n.href)).slice(0, 8);
-  const main = wide.slice(0, 7);
-  const extra = wide.slice(6); // shown on the bar only on a wide screen, under More on a narrow one
+  const main = wide.slice(0, 6);
+  const extra = wide.slice(6); // shown on the bar only on a wide screen, under More on a narrow one (never both)
   const more = visible.filter((n) => !wide.includes(n));
   const link = (n, cls = '') => `<a href="#/${n.href}" data-nav="${n.href}"${cls ? ` class="${cls}"` : ''}>${icon(n.icon)}<span>${esc(n.label)}</span>${n.badge ? `<span class="badge hidden" data-badge="${n.badge}"></span>` : ''}</a>`;
   const inMore = [...extra.map((n) => link(n, 'narrow-only')), ...more.map((n) => link(n))];
@@ -468,6 +468,21 @@ function renderShell() {
   // …and whenever the status on the right changes size ("All saved online" ↔ "2 waiting")
   if (window.ResizeObserver) new ResizeObserver(() => { clearTimeout(fitNavTimer); fitNavTimer = setTimeout(fitNav, 50); }).observe($('.appbar-right'));
 }
+// The More list is drawn over the page (position: fixed), so a menu bar that scrolls sideways (two rows,
+// phones) can never clip it - clipping is why More sometimes looked like it did not open.
+function placeMore() {
+  const d = $('#moreMenu'), list = d && $('.more-list', d);
+  if (!d || !list || !d.open) return;
+  const r = d.querySelector('summary').getBoundingClientRect();
+  const w = Math.min(list.offsetWidth || 240, window.innerWidth - 16);
+  list.style.top = `${Math.round(r.bottom + 8)}px`;
+  list.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - w - 8)))}px`;
+  list.style.maxHeight = `${Math.max(160, window.innerHeight - r.bottom - 20)}px`;
+}
+document.addEventListener('toggle', (e) => { if (e.target.id === 'moreMenu') placeMore(); }, true);
+window.addEventListener('resize', placeMore);
+document.addEventListener('scroll', (e) => { if (e.target.id === 'nav') placeMore(); }, true);
+
 function closeMenus(e) {
   for (const d of $$('details.more, details.user-menu')) if (d.open && (!e || !d.contains(e.target) || e.target.closest('a'))) d.open = false;
 }
@@ -514,7 +529,17 @@ async function remoteChanged(tables) {
       // (switched to or from "Reports only": the whole screen changes)
       if ($('#shell') && $('#shell').classList.contains('reporter') !== isReporter()) { renderShell(); location.hash = '#/' + homeFor(); return; }
       const nav = $('#nav');
-      if (nav) { nav.innerHTML = navHtml(); $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (App.view?.nav || App.view?.path?.split('/')[0]))); fitNav(); }
+      if (nav) {
+        const html = navHtml();
+        // only redraw when something changed (redrawing closed an open More menu: the "glitch")
+        if (html !== nav.dataset.html) {
+          const wasOpen = $('#moreMenu')?.open;
+          nav.innerHTML = html; nav.dataset.html = html;
+          $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (App.view?.nav || App.view?.path?.split('/')[0])));
+          fitNav();
+          if (wasOpen && $('#moreMenu')) { $('#moreMenu').open = true; placeMore(); }
+        }
+      }
     } catch { return; } // (nobody is logged in any more: the login screen is showing)
   }
   if (!App.view || document.querySelector('.modal-wrap')) return;
