@@ -5,6 +5,7 @@
 import { Worker } from 'node:worker_threads';
 import { startCloud } from './pg-cloud.mjs';
 import { createSyncer } from '../web/engine/syncer.js';
+import fs from 'node:fs';
 
 const { rpc: cloudRpc, db } = await startCloud();
 let passed = 0;
@@ -43,7 +44,7 @@ const cloudStock = async (loc, pid) => (await db.query('select qty from stock wh
 const errorsOn = async (d) => (await d.sql('SELECT message FROM sync_errors ORDER BY id')).map((r) => r.message);
 const clearErrors = (d) => d.sql('DELETE FROM sync_errors');
 // everything two owner computers should agree on
-const TABLES = ['locations', 'suppliers', 'products', 'stock', 'movements', 'purchases', 'purchase_items', 'dispatches', 'dispatch_items', 'sales', 'sale_items', 'expenses', 'vouchers'];
+const TABLES = ['locations', 'suppliers', 'product_templates', 'products', 'stock', 'movements', 'purchases', 'purchase_items', 'dispatches', 'dispatch_items', 'sales', 'sale_items', 'expenses', 'vouchers'];
 const snapshot = async (d) => {
   const out = {};
   for (const t of TABLES) {
@@ -368,7 +369,7 @@ await scenario('20. A very big single action is sent whole', async () => {
   const before = (await db.query('select count(*)::int n from products')).rows[0].n;
   await B.call('POST', '/api/products', { name: 'Many sizes', cost_price: 1, sale_price: 2, variants: Array.from({ length: 40 }, (_, i) => ({ size: 'S' + i })) });
   const small = await B.system('outbox', 10); // (the limit is much smaller than this action)
-  ok(small.length === 1 && small[0].rows.length === 40, `the action is not cut in two (${small[0]?.rows.length} of 40 records)`);
+  ok(small.length === 1 && small[0].rows.length === 41, `the action is not cut in two (${small[0]?.rows.length} of 41 records: 40 items and their product)`);
   await B.sync();
   ok((await db.query('select count(*)::int n from products')).rows[0].n === before + 40, 'all 40 reach the cloud');
   await A.sync();
@@ -630,6 +631,82 @@ await scenario('36. Pictures and added stock from a shop reach every computer', 
   await B.call('PUT', '/api/products/' + p.id, { sale_price: 950 });
   await B.sync(); await SHOP.sync();
   ok((await SHOP.sql('SELECT images, sale_price FROM products WHERE id = ?', [p.id]))[0].sale_price === 950 && (await SHOP.sql('SELECT images FROM products WHERE id = ?', [p.id]))[0].images === JSON.stringify([url]), 'a price change elsewhere keeps the picture');
+});
+
+await scenario('37. A cloud not updated yet (UPDATE-ALL.sql not run) does not lose new kinds of records', async () => {
+  const p = await newItem(40);
+  await A.call('POST', '/api/stock/adjust', { product_id: p.id, location_id: WH, mode: 'set', qty: 3, reason: 'typo' });
+  await A.sync();
+  const item = (await A.call('GET', '/api/attention')).open.find((i) => i.title.includes(p.name));
+  // the cloud does not know the Done marks yet
+  const oldCloud = async (fn, args) => {
+    if (fn === 'push') return { results: args.p_groups.map((g) => (g.rows.some((r) => r.t === 'checks_done') ? { grp: g.grp, ok: false, retry: false, error: 'Unknown kind of record: checks_done' } : { grp: g.grp, ok: true })) };
+    return A.rpc(fn, args);
+  };
+  await A.call('POST', '/api/attention/done', { key: item.key, kind: item.kind, title: item.title });
+  let err = null; try { await createSyncer({ system: A.system, rpc: oldCloud }).syncOnce(); } catch (e) { err = e; }
+  ok(err && /not up to date/.test(err.message), 'it says the cloud is not up to date (run UPDATE-ALL.sql)');
+  ok((await A.sql("SELECT COUNT(*) AS n FROM outbox WHERE tbl = 'checks_done'"))[0].n === 1 && !(await errorsOn(A)).length, 'the Done mark keeps waiting on the computer (not on the refused list)');
+  ok(!(await A.call('GET', '/api/attention')).open.some((i) => i.key === item.key), 'and stays done there');
+  const r = await A.sync();
+  ok(r.refused === 0 && (await db.query('select count(*)::int as n from checks_done where k = $1', [item.key])).rows[0].n === 1, 'once the cloud is up to date it goes up by itself');
+
+  // one that an older version put on the refused list (and then lost when it downloaded everything)
+  const it2 = (await A.call('GET', '/api/attention')).open.find((i) => i.key !== item.key);
+  const lost = { t: 'checks_done', r: { id: 990000000001, k: it2.key, kind: it2.kind, title: it2.title, note: '', user_id: ownerId, created_at: '2026-11-29 10:00:00' } };
+  await A.sql('INSERT INTO sync_errors(grp, message, rows, created_at) VALUES(?, ?, ?, ?)', ['g-old', 'Unknown kind of record: checks_done', JSON.stringify([lost]), '2026-11-29 10:00:00']);
+  await A.sql("INSERT INTO sync_errors(grp, message, rows, created_at) VALUES('g-real', 'Selling is switched off for this person or place.', '[]', '2026-11-29 10:00:00')");
+  const r2 = await A.sync();
+  ok(r2.refused === 0 && (await db.query('select count(*)::int as n from checks_done where k = $1', [it2.key])).rows[0].n === 1, 'the old refused Done mark is sent again and the cloud has it');
+  ok(!(await A.call('GET', '/api/attention')).open.some((i) => i.key === it2.key), 'it is off the Attention list again');
+  const left = await errorsOn(A);
+  ok(left.length === 1 && /switched off/.test(left[0]), 'only the real refusal stays on the list');
+  await clearErrors(A);
+  await B.sync();
+  ok((await B.call('GET', '/api/attention')).done.some((d) => d.k === it2.key), 'the other computer sees it as done');
+});
+
+await scenario('38. Items from before products existed become the same products on every computer and in the cloud', async () => {
+  const [a1, a2] = await A.call('POST', '/api/products', { name: 'Old Kurta', cost_price: 900, sale_price: 1800, variants: [{ size: 'M', color: 'White' }, { size: 'L', color: 'White' }] });
+  const [b1] = await B.call('POST', '/api/products', { name: 'old kurta ', cost_price: 900, sale_price: 1900, variants: [{ size: 'XL', color: 'Blue' }] });
+  await allSynced();
+  // as if they were made before this version: no product anywhere
+  const ids = [a1.id, a2.id, b1.id];
+  await db.query('update products set template_id = null where id = any($1)', [ids]);
+  await db.query("delete from product_templates where lower(trim(name)) = 'old kurta'");
+  for (const d of [A, B]) {
+    await d.sql("UPDATE sync_ctx SET applying = 1");
+    await d.sql(`UPDATE products SET template_id = NULL WHERE id IN (${ids.join()})`);
+    await d.sql("DELETE FROM product_templates WHERE LOWER(TRIM(name)) = 'old kurta'");
+    await d.sql("UPDATE sync_ctx SET applying = 0");
+  }
+  // the cloud's update (part 19) and each computer's own
+  const sql = fs.readFileSync(new URL('../supabase/migrations/20261202000000_product_templates.sql', import.meta.url), 'utf8');
+  await db.exec(sql.slice(sql.indexOf('insert into product_templates'), sql.indexOf('-- _apply as in part 18')));
+  await A.system('ensureTemplates'); await B.system('ensureTemplates');
+  const cloudT = (await db.query("select id, sizes, colors, sale_price from product_templates where lower(trim(name)) = 'old kurta'")).rows;
+  const onA = await A.sql("SELECT id FROM product_templates WHERE LOWER(TRIM(name)) = 'old kurta'"), onB = await B.sql("SELECT id FROM product_templates WHERE LOWER(TRIM(name)) = 'old kurta'");
+  ok(cloudT.length === 1 && onA.length === 1 && onB.length === 1 && cloudT[0].id === Math.min(...ids) && onA[0].id === cloudT[0].id && onB[0].id === cloudT[0].id,
+    'one product "Old Kurta" with the same number in the cloud and on both computers (that of its first item)');
+  ok(cloudT[0].sale_price === 1800 && JSON.parse(cloudT[0].sizes).join() === 'M,L,XL' && JSON.parse(cloudT[0].colors).map((c) => c.name).join() === 'White,Blue', 'its price is the lowest, its sizes and colours those of the items');
+  const r1 = await A.sync(), r2 = await B.sync();
+  ok(r1.refused === 0 && r2.refused === 0, 'both computers sync without anything refused');
+  const linked = (await db.query('select count(*)::int as n from products where id = any($1) and template_id = $2', [ids, cloudT[0].id])).rows[0].n;
+  ok(linked === 3, 'in the cloud all three items belong to it');
+});
+
+await scenario('39. A product changed on a shop computer reaches every computer', async () => {
+  const { product: t } = await A.call('POST', '/api/templates', { name: 'Linen Shirt', sale_price: 2200, sizes: 'M, L', colors: [{ name: 'Beige', hex: '#d8c7a7' }] });
+  await allSynced();
+  ok((await SHOP.call('GET', `/api/templates/${t.id}`)).variants.length === 2, 'the shop computer has the product and its 2 variants');
+  await SHOP.call('PUT', `/api/templates/${t.id}`, { sale_price: 2400, web: { description: 'Breathable linen', fit: 'Relaxed' }, sizes: 'M, L, XL' });
+  await SHOP.call('PUT', `/api/templates/${t.id}/online`, { on: true });
+  const r = await SHOP.sync();
+  ok(r.refused === 0, 'the cloud takes the shop\'s change (it may add items)');
+  await B.sync();
+  const onB = await B.call('GET', `/api/templates/${t.id}`);
+  ok(onB.product.sale_price === 2400 && onB.product.web.description === 'Breathable linen' && onB.product.online === 1 && onB.variants.length === 3 && onB.variants.every((v) => v.sale_price === 2400),
+    'the other owner computer: new price on every variant, the description, Show on website, and the new XL variant');
 });
 
 await sameEverywhere(A, B, '\nFinally: the two owner computers hold exactly the same data');

@@ -1,5 +1,6 @@
 // Backups (full JSON file), restoring them, Excel/CSV export and product import.
 import * as D from '../db.js';
+import { ensureTemplates } from './templates.js';
 import { route, fail, toInt, toMoney, str, isDate, userLocation } from '../util.js';
 import { defaultWarehouseId } from './inventory.js';
 
@@ -317,6 +318,7 @@ route('POST', '/api/import/products', 'add_items', ({ body, user }) => tx(() => 
     }
     if (qty) { D.moveStock(p.id, loc, qty, 'opening', null, null, user.id, 'Imported from file'); stocked += qty; }
   });
+  if (!errors.length) ensureTemplates(); // (new items join the product with their name, or make one)
   if (errors.length) fail(400, `Nothing was imported. Please fix these rows and try again:\n${errors.slice(0, 15).join('\n')}${errors.length > 15 ? `\n…and ${errors.length - 15} more` : ''}`);
   return { created, updated, stocked };
 }));

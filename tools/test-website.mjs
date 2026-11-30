@@ -31,7 +31,7 @@ let pl = await call('POST', '/api/website/plan', { site_products: [], site_categ
 ok(pl.create.length === 0 && pl.hide.length === 0 && pl.location.id === STORE, 'nothing goes online until an item is switched on');
 
 await call('PUT', `/api/products/${mG.id}/online`, { on: true });
-ok(D.all('SELECT online FROM products WHERE name = ?', 'Sweat Shirt').every((r) => r.online === 1), '"Show on website" switches on every size and colour of the item');
+ok(D.get('SELECT online FROM product_templates WHERE name = ?', 'Sweat Shirt').online === 1 && D.all('SELECT template_id FROM products WHERE name = ?', 'Sweat Shirt').every((r) => r.template_id === sG.template_id), '"Show on website" is switched on for the product (every size and colour of it)');
 await call('PUT', `/api/products/${sG.id}/images`, { images: ['https://pics.example/grey-1.jpg', 'https://pics.example/grey-2.jpg'] });
 await call('PUT', `/api/products/${mB.id}/images`, { images: ['https://pics.example/black-1.jpg'] });
 
@@ -40,9 +40,9 @@ const w = pl.create[0];
 ok(pl.create.length === 1 && w.name === 'Sweat Shirt' && w.price === 1699, 'one website product for the item, at its price');
 ok(w.stock === 6 && !w.sold_out, 'stock: the 6 pieces at Store (not the warehouse\'s 50)');
 ok(JSON.stringify(w.sizes) === '["S","M"]', 'sizes: only those in stock (L has 0)');
-ok(w.colors.map((c) => c.name).join() === 'Black,H-Grey' && w.colors.find((c) => c.name === 'Black').hex === '#1a1a1a', 'colours, with a colour code');
-ok(w.images.length === 3 && w.images[0] === 'https://pics.example/black-1.jpg' && w.image_colors[0] === null
-  && JSON.stringify(w.image_colors[1]) === '{"color":"H-Grey","main":0}', 'pictures: the first colour\'s are the main ones, the other colour\'s replace them when chosen');
+ok(w.colors.map((c) => c.name).join() === 'H-Grey,Black' && w.colors.find((c) => c.name === 'Black').hex === '#1a1a1a', 'colours in the product\'s order, with a colour code');
+ok(w.images.length === 3 && w.images[0] === 'https://pics.example/grey-1.jpg' && w.image_colors[0] === null && w.image_colors[1] === null
+  && JSON.stringify(w.image_colors[2]) === '{"color":"Black","main":0}', 'pictures: the first colour\'s are the main ones, the other colour\'s replace them when chosen');
 ok(pl.categories.length === 1 && pl.categories[0].slug === 'sweat-shirts' && w.category_slug === 'sweat-shirts', 'a new website category for "Sweat Shirts"');
 
 // pieces in website orders without a bill are held back
@@ -52,13 +52,14 @@ ok(pl.create[0].stock === 4 && pl.create[0].colors.map((c) => c.name).join() ===
 // the website already has it: only what is different is sent
 const site = { ...w, id: 'u-1', name: 'sweat shirt', active: true, price: 1500, colors: [{ name: 'Black', hex: '#000000' }, { name: 'H-Grey', hex: '#999999' }], description: 'Soft cotton' };
 pl = await call('POST', '/api/website/plan', { site_products: [site], site_categories: [{ slug: 'sweat-shirts', name: 'Sweat Shirts' }] });
-ok(pl.create.length === 0 && pl.update.length === 1 && Object.keys(pl.update[0].fields).sort().join() === 'name,price', 'an existing website product: only the name spelling and the price change');
-ok(!('colors' in pl.update[0].fields) && !('description' in pl.update[0].fields), 'colour codes and the description set on the website are kept');
+ok(pl.create.length === 0 && pl.update.length === 1 && Object.keys(pl.update[0].fields).sort().join() === 'colors,name,price', 'an existing website product: the name spelling, the price and the colour order (the product\'s) change');
+ok(pl.update[0].fields.colors.map((c) => c.hex).join() === '#999999,#000000' && !('description' in pl.update[0].fields), 'colour codes and the description set on the website are kept');
+ok(pl.links.length === 1 && pl.links[0].web_id === 'u-1' && pl.links[0].template_id === sG.template_id, 'found by name: the website product is linked to the product (by its id from now on)');
 
 // website details typed in Velanzo go to the website (every size and colour gets them)
 const wd = await call('PUT', `/api/products/${sG.id}/web`, { description: '  Soft fleece.  ', fit: 'Relaxed Fit', dept: 'men', badge: 'new', compare_at: 2500,
   size_chart: { headers: ['Description', 'M', 'L'], rows: [['Chest', '22', '23'], ['', '', ''], ['Length', '27', '28']] } });
-ok(wd.updated >= 2 && D.all('SELECT web FROM products WHERE name = ?', 'Sweat Shirt').every((r) => JSON.parse(r.web).fit === 'Relaxed Fit'), 'website details saved on every size and colour');
+ok(wd.updated >= 2 && JSON.parse(D.get('SELECT web FROM product_templates WHERE name = ?', 'Sweat Shirt').web).fit === 'Relaxed Fit', 'website details saved on the product (every size and colour)');
 ok(wd.dept === 'MEN' && wd.description === 'Soft fleece.' && wd.size_chart.rows.length === 2, 'details cleaned: department in capitals, empty size-chart rows dropped');
 let badCmp = null; try { await call('PUT', `/api/products/${sG.id}/web`, { compare_at: 10 }); } catch (e) { badCmp = e; }
 ok(badCmp && badCmp.status === 400, 'a "was" price below the price is refused');

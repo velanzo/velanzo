@@ -104,12 +104,21 @@ const Website = (() => {
       const has = await billed(open);
       const reserved = {};
       for (const o of open) if (!has[o.order_number] || has[o.order_number].status !== 'done') for (const it of o.order_items || []) reserved[lineKey(it)] = (reserved[lineKey(it)] || 0) + it.qty;
-      const plan = await POST('/api/website/plan', { site_products: products, site_categories: categories, reserved });
+      // (per-variant price and stock once the website has a place for them)
+      const site_variants = products.some((p) => Object.prototype.hasOwnProperty.call(p, 'variants'));
+      const plan = await POST('/api/website/plan', { site_products: products, site_categories: categories, reserved, site_variants });
       if (plan.categories.length) {
         const top = Math.max(0, ...categories.map((c) => c.position || 0));
         await q(client().from('categories').insert(plan.categories.map((c, i) => ({ ...c, position: top + i + 1 }))));
       }
-      if (plan.create.length) await q(client().from('products').insert(plan.create));
+      // new website products: Velanzo remembers each one's id (then a renamed product stays linked to it)
+      const links = [...(plan.links || [])];
+      for (const c of plan.create) {
+        const { _template_id: tid, ...row } = c;
+        const made = await q(client().from('products').insert(row).select('id').single());
+        if (tid && made?.id) links.push({ template_id: tid, web_id: String(made.id) });
+      }
+      if (links.length) await POST('/api/website/links', { links });
       for (const u of plan.update) await q(client().from('products').update(u.fields).eq('id', u.id));
       for (const h of plan.hide) await q(client().from('products').update({ active: false }).eq('id', h.id));
       st.lastResult = { created: plan.create.length, updated: plan.update.length, hidden: plan.hide.length, place: plan.location?.name || '' };

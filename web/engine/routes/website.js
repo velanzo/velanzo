@@ -8,6 +8,7 @@
 import * as D from '../db.js';
 import { route, fail, toInt, str } from '../util.js';
 import { sortProducts, sizeRank } from './inventory.js';
+import { ensureTemplates } from './templates.js';
 
 const { all, get, run, tx, now } = D;
 const key = (name, size, color) => `${String(name || '').trim().toLowerCase()}|${String(size || '').trim().toLowerCase()}|${String(color || '').trim().toLowerCase()}`;
@@ -22,12 +23,17 @@ export function websiteLocation() {
 
 // "Show on website" for an item: every size and colour of it (the website has one product per item name).
 // (online: null = never shown, 1 = shown, 0 = was shown and switched off: then the website hides it)
+// (it is the product's: every size and colour; kept here for the item's page)
+const tplOfItem = (id) => {
+  const p = get('SELECT * FROM products WHERE id = ?', toInt(id)) || fail(404, 'Item not found');
+  if (!p.template_id) ensureTemplates();
+  return get('SELECT t.* FROM product_templates t JOIN products p ON p.template_id = t.id WHERE p.id = ?', p.id) || fail(404, 'Product not found');
+};
 route('PUT', '/api/products/:id/online', ['add_items', 'buy'], ({ params, body }) => tx(() => {
-  const p = get('SELECT * FROM products WHERE id = ?', toInt(params.id)) || fail(404, 'Item not found');
+  const t = tplOfItem(params.id);
   const on = body.on ? 1 : 0;
-  const ids = all('SELECT id FROM products WHERE name = ? COLLATE NOCASE', p.name).map((r) => r.id);
-  for (const id of ids) run('UPDATE products SET online = ?, updated_at = ? WHERE id = ? AND IFNULL(online, -1) <> ?', on, now(), id, on);
-  return { on: !!on, updated: ids.length };
+  if (t.online !== on) run('UPDATE product_templates SET online = ?, updated_at = ? WHERE id = ?', on, now(), t.id);
+  return { on: !!on, updated: get('SELECT COUNT(*) AS n FROM products WHERE template_id = ?', t.id).n };
 }));
 
 // "Website details" of an item: what the website shows besides name, price, sizes, colours and pictures.
@@ -54,14 +60,12 @@ export function cleanWeb(b = {}) {
 }
 export const webOf = (p) => { try { const v = JSON.parse(p.web || 'null'); return v && typeof v === 'object' ? v : null; } catch { return null; } };
 route('PUT', '/api/products/:id/web', ['add_items', 'buy'], ({ params, body }) => tx(() => {
-  const p = get('SELECT * FROM products WHERE id = ?', toInt(params.id)) || fail(404, 'Item not found');
+  const t = tplOfItem(params.id);
   const w = cleanWeb(body || {});
-  const price = toInt(get('SELECT MIN(sale_price) AS m FROM products WHERE name = ? COLLATE NOCASE AND sale_price > 0', p.name)?.m);
+  const price = toInt(t.sale_price) || toInt(get('SELECT MIN(sale_price) AS m FROM products WHERE template_id = ? AND sale_price > 0', t.id)?.m);
   if (w.compare_at && price && w.compare_at <= price) fail(400, `The "was" price must be higher than the price (${price}).`);
-  const json = JSON.stringify(w);
-  const ids = all('SELECT id FROM products WHERE name = ? COLLATE NOCASE', p.name).map((r) => r.id);
-  for (const id of ids) run('UPDATE products SET web = ?, updated_at = ? WHERE id = ? AND IFNULL(web, \'\') <> ?', json, now(), id, json);
-  return { ...w, updated: ids.length };
+  run('UPDATE product_templates SET web = ?, updated_at = ? WHERE id = ?', JSON.stringify(w), now(), t.id);
+  return { ...w, updated: get('SELECT COUNT(*) AS n FROM products WHERE template_id = ?', t.id).n };
 }));
 
 // ---------- What the website should show ----------
@@ -75,59 +79,58 @@ const hexFor = (name) => HEX[String(name || '').trim().toLowerCase()] || '#99999
 const slugify = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-// One website product for every item name that is switched on (or was, to hide it).
+// One website product for every product (template) that is switched on (or was, to hide it).
 // reserved: { "name|size|colour": pieces in website orders without a bill }.
+const parseJ = (v, d) => { try { const x = JSON.parse(v ?? 'null'); return x ?? d; } catch { return d; } };
 export function catalog(reserved = {}) {
+  ensureTemplates();
   const loc = websiteLocation();
-  const rows = sortProducts(all(
-    `SELECT p.*, COALESCE((SELECT qty FROM stock s WHERE s.product_id = p.id AND s.location_id = ?), 0) AS qty
-     FROM products p WHERE p.online IS NOT NULL`, loc ? loc.id : 0));
-  const groups = new Map();
-  for (const r of rows) {
-    const k = r.name.trim().toLowerCase();
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(r);
-  }
   const out = [];
-  for (const list of groups.values()) {
-    const on = list.some((r) => r.online === 1 && r.active);
-    const first = list[0];
-    if (!on) { out.push({ name: first.name, show: false }); continue; }
-    const live = list.filter((r) => r.active && r.online === 1);
+  for (const t of all('SELECT * FROM product_templates WHERE online IS NOT NULL ORDER BY position, id')) {
+    if (t.online !== 1 || !t.active) { out.push({ template_id: t.id, web_id: t.web_id || null, name: t.name, show: false }); continue; }
+    const live = sortProducts(all(`SELECT p.*, COALESCE((SELECT qty FROM stock s WHERE s.product_id = p.id AND s.location_id = ?), 0) AS qty
+      FROM products p WHERE p.template_id = ? AND p.active = 1`, loc ? loc.id : 0, t.id));
     for (const r of live) r.free = Math.max(0, r.qty - (Number(reserved[key(r.name, r.size, r.color)]) || 0));
     const inStock = live.filter((r) => r.free > 0);
     const uniq = (xs) => [...new Set(xs.filter(Boolean))];
-    const sizes = uniq((inStock.length ? inStock : live).map((r) => r.size)).sort((a, b) => sizeRank(a) - sizeRank(b) || a.localeCompare(b));
-    const colors = uniq((inStock.length ? inStock : live).map((r) => r.color));
+    const tSizes = parseJ(t.sizes, []), tColors = parseJ(t.colors, []);
+    const has = new Set((inStock.length ? inStock : live).flatMap((r) => [`s:${String(r.size || '').toLowerCase()}`, `c:${String(r.color || '').toLowerCase()}`]));
+    // in the product's order; then any a variant has that the product's list has not
+    const sizes = uniq([...tSizes, ...(inStock.length ? inStock : live).map((r) => r.size).sort((a, b) => sizeRank(a) - sizeRank(b))]).filter((x) => has.has(`s:${x.toLowerCase()}`));
+    const colorNames = uniq([...tColors.map((c) => c.name), ...(inStock.length ? inStock : live).map((r) => r.color)]).filter((x) => has.has(`c:${x.toLowerCase()}`));
+    const hexOf = new Map(tColors.map((c) => [String(c.name).toLowerCase(), c.hex]));
     const prices = live.map((r) => r.sale_price).filter((x) => x > 0);
-    // pictures: those of the first colour with pictures are the main ones; another colour's replace them when it is chosen
-    const byColor = [];
-    for (const c of uniq(live.map((r) => r.color || ''))) {
-      const p = live.find((r) => (r.color || '') === c && pics(r).length);
-      if (p) byColor.push({ color: c, list: pics(p) });
-    }
-    if (!byColor.length && live.some((r) => pics(r).length)) byColor.push({ color: '', list: pics(live.find((r) => pics(r).length)) });
+    // pictures: those for all colours are the main ones (or, when there are none, the first colour's); a colour's own
+    // pictures replace the main ones when that colour is chosen on the website
+    const imgs = parseJ(t.images, []), cols = parseJ(t.image_colors, []);
+    const byCol = new Map();
+    imgs.forEach((u, i) => { const c = cols[i] || ''; if (!byCol.has(c)) byCol.set(c, []); byCol.get(c).push(u); });
+    const mainKey = byCol.has('') ? '' : [...byCol.keys()][0];
     const images = [], imageColors = [];
-    if (byColor.length) {
-      const [main, ...rest] = byColor;
-      for (const u of main.list) { images.push(u); imageColors.push(null); }
-      for (const c of rest) c.list.forEach((u, j) => { images.push(u); imageColors.push({ color: c.color, main: Math.min(j, main.list.length - 1) }); });
+    if (mainKey !== undefined) {
+      const main = byCol.get(mainKey);
+      for (const u of main) { images.push(u); imageColors.push(null); }
+      for (const [c, list] of byCol) if (c !== mainKey) list.forEach((u, j) => { images.push(u); imageColors.push({ color: c, main: Math.min(j, main.length - 1) }); });
     }
     const stock = inStock.reduce((a, r) => a + r.free, 0);
-    const web = webOf(live.find((r) => webOf(r)) || {}) ;
     out.push({
-      name: first.name, show: true, category: first.category || '', price: prices.length ? Math.min(...prices) : 0, web,
-      sizes, colors, images, image_colors: imageColors, stock,
-      variants: live.map((r) => ({ id: r.id, size: r.size || '', color: r.color || '', price: r.sale_price, qty: r.qty, free: r.free })),
+      template_id: t.id, web_id: t.web_id || null, name: t.name, show: true, category: t.category || '', position: t.position || 0,
+      price: t.sale_price > 0 ? t.sale_price : prices.length ? Math.min(...prices) : 0, web: parseJ(t.web, null),
+      sizes, colors: colorNames.map((name) => ({ name, hex: hexOf.get(name.toLowerCase()) || null })), images, image_colors: imageColors, stock,
+      variants: live.map((r) => ({ id: r.id, size: r.size || '', color: r.color || '', price: r.sale_price, qty: r.qty, free: r.free, barcode: r.barcode })),
     });
   }
   return { location: loc ? { id: loc.id, name: loc.name } : null, products: out };
 }
 
 // What to change on the website, from what it has now (its products and categories, as the website's database gives them).
-export function plan({ site_products = [], site_categories = [], reserved = {} } = {}) {
+// site_variants: the website's products have a "variants" column (its per-variant price and stock, website part 15):
+// then each product's variants go too — size, colour, price, pieces free to sell and barcode.
+export function plan({ site_products = [], site_categories = [], reserved = {}, site_variants = false } = {}) {
   const cat = catalog(reserved);
   const byName = new Map(site_products.map((p) => [String(p.name || '').trim().toLowerCase(), p]));
+  const byId = new Map(site_products.map((p) => [String(p.id), p]));
+  const links = []; // products found on the website by name: remember the website's product id
   const cats = new Map();
   for (const c of site_categories) { cats.set(String(c.slug).toLowerCase(), c.slug); cats.set(String(c.name || '').trim().toLowerCase(), c.slug); }
   const newCats = [];
@@ -143,12 +146,13 @@ export function plan({ site_products = [], site_categories = [], reserved = {} }
   };
   const create = [], update = [], hide = [];
   for (const p of cat.products) {
-    const site = byName.get(p.name.trim().toLowerCase());
+    const site = (p.web_id && byId.get(String(p.web_id))) || byName.get(p.name.trim().toLowerCase());
+    if (site && String(site.id) !== String(p.web_id || '')) links.push({ template_id: p.template_id, web_id: String(site.id) });
     if (!p.show) { if (site && site.active) hide.push({ id: site.id, name: site.name }); continue; }
     const oldHex = new Map((Array.isArray(site?.colors) ? site.colors : []).map((c) => [String(c.name).toLowerCase(), c.hex]));
     const want = {
       name: p.name, category_slug: site?.category_slug && !p.category ? site.category_slug : catFor(p.category), price: Math.round(p.price),
-      sizes: p.sizes, colors: p.colors.map((c) => ({ name: c, hex: oldHex.get(c.toLowerCase()) || hexFor(c) })),
+      sizes: p.sizes, colors: p.colors.map((c) => ({ name: c.name, hex: c.hex || oldHex.get(c.name.toLowerCase()) || hexFor(c.name) })),
       stock: p.stock, sold_out: p.stock <= 0, active: true,
     };
     // website details only when they were filled in Velanzo (otherwise what was typed on the website stays)
@@ -160,20 +164,36 @@ export function plan({ site_products = [], site_categories = [], reserved = {} }
     }
     // pictures only when Velanzo has some (a product with pictures added on the website keeps them)
     if (p.images.length) { want.images = p.images; want.image_colors = p.image_colors; }
-    if (!site) { create.push(want); continue; }
+    if (p.position) want.position = p.position;
+    if (site_variants) want.variants = p.variants.map((v) => ({ size: v.size, color: v.color, price: Math.round(v.price), stock: v.free, sku: v.barcode }));
+    if (!site) { create.push({ ...want, _template_id: p.template_id }); continue; }
     const fields = {};
     for (const [k, v] of Object.entries(want)) if (!same(site[k], v)) fields[k] = v;
     if (Object.keys(fields).length) update.push({ id: site.id, name: site.name, fields });
   }
-  return { location: cat.location, categories: newCats, create, update, hide };
+  return { location: cat.location, categories: newCats, create, update, hide, links };
 }
 route('POST', '/api/website/plan', ['add_items', 'buy', 'sell'], ({ body }) => plan(body || {}));
+route('POST', '/api/website/links', ['add_items', 'buy', 'sell'], ({ body }) => tx(() => {
+  let n = 0;
+  for (const l of (Array.isArray(body.links) ? body.links : []).slice(0, 2000)) {
+    const id = toInt(l.template_id), web = str(l.web_id, 60);
+    if (!id || !web) continue;
+    // (one website product belongs to one product)
+    run('UPDATE product_templates SET web_id = NULL, updated_at = ? WHERE web_id = ? AND id <> ?', now(), web, id);
+    n += get('SELECT COUNT(*) AS n FROM product_templates WHERE id = ? AND IFNULL(web_id, \'\') <> ?', id, web).n;
+    run('UPDATE product_templates SET web_id = ?, updated_at = ? WHERE id = ? AND IFNULL(web_id, \'\') <> ?', web, now(), id, web);
+  }
+  return { linked: n };
+}));
 
 // ---------- Website orders ----------
 // Which Velanzo item each line of a website order is (same name, size and colour; an item without sizes or colours by name).
 export function matchLines(items = []) {
   return items.map((it) => {
-    const list = all('SELECT id, name, size, color, sale_price, barcode FROM products WHERE name = ? COLLATE NOCASE ORDER BY active DESC, id', str(it.name, 120));
+    const t = it.product_id ? get('SELECT id FROM product_templates WHERE web_id = ?', str(it.product_id, 60)) : null;
+    const list = t ? all('SELECT id, name, size, color, sale_price, barcode FROM products WHERE template_id = ? ORDER BY active DESC, id', t.id)
+      : all('SELECT id, name, size, color, sale_price, barcode FROM products WHERE name = ? COLLATE NOCASE ORDER BY active DESC, id', str(it.name, 120));
     const s = String(it.size || '').trim().toLowerCase(), c = String(it.color || '').trim().toLowerCase();
     const exact = list.filter((p) => String(p.size || '').toLowerCase() === s && String(p.color || '').toLowerCase() === c);
     const loose = exact.length ? exact : list.filter((p) => (!s || String(p.size || '').toLowerCase() === s) && (!c || String(p.color || '').toLowerCase() === c));

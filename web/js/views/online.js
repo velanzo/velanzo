@@ -129,7 +129,8 @@ View('online/:id', {
     const bill = (await Website.billed([o]))[o.order_number];
     const billed = bill && bill.status === 'done';
     const items = o.order_items || [];
-    const match = await POST('/api/online/match', { items: items.map((i) => ({ name: i.name, size: i.size, color: i.color })) });
+    // (the website's product id finds the product; its size and colour the exact variant)
+    const match = await POST('/api/online/match', { items: items.map((i) => ({ product_id: i.product_id, name: i.name, size: i.size, color: i.color })) });
     const loc = onBillLoc();
     const canBill = can('sell') && (isAdmin() || App.user.location_id === loc?.id);
     setTitle(`Online order ${o.order_number}`);

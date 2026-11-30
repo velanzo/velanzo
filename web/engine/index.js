@@ -16,6 +16,7 @@ import './routes/reports.js';
 import './routes/vouchers.js';
 import './routes/delete.js';
 import './routes/website.js';
+import { ensureTemplates } from './routes/templates.js';
 import './checks.js';
 
 // demo: this is the separate demo book (Demo mode), never the real data.
@@ -84,6 +85,9 @@ export const system = {
   outbox: (max) => Sync.outbox(max),
   pushed: (seqs) => Sync.pushed(seqs),
   refused: (group, message) => Sync.refused(group, message),
+  requeueOutdated: () => Sync.requeueOutdated(),
+  // items an older version made (or another computer that has not updated yet) join their product
+  ensureTemplates: () => { const u = S.currentUser(); return u && (u.owner || u.perms.includes('add_items') || u.perms.includes('buy')) ? D.tx(() => ensureTemplates()) : 0; },
   applyPull: (rows) => Sync.applyPull(rows),
   saveState: (values) => Sync.saveState(values),
   resetLocal: () => Sync.resetLocal(),
