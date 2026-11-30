@@ -330,11 +330,6 @@ function managePictures(p) {
   });
 }
 
-View('products', {
-  title: 'Products',
-  // (Items and Stock are one page now)
-  render: () => go('stock'),
-});
 
 async function askLabels(list) {
   if (await confirmBox(`Print barcode labels for the ${list.length} new item${list.length > 1 ? 's' : ''} now?\nThey were added to the label list.`, { title: 'Barcode labels', ok: 'Go to labels' })) go('labels');
@@ -397,7 +392,7 @@ View('products/:id', {
     const pics = itemPics(p);
     const canItems = can('add_items') || can('buy');
     const online = p.online === 1;
-    setActions(`<a class="btn" href="#/stock">← Stock</a>${canItems ? `<button class="btn${online ? ' ok' : ''}" id="webBtn" title="Show this item (every size and colour) on the website">${online ? '✓ On the website' : 'Show on website'}</button>` : ''}${canItems ? '<button class="btn" id="webDetBtn" title="Description, fit, size chart … shown on the website">Website details</button><button class="btn" id="picBtn">Pictures</button><button class="btn ok" id="addStk">＋ Add stock</button>' : ''}<button class="btn" id="adjBtn">Correct stock</button><button class="btn" id="lblBtn">${icon('printer')} Labels</button><button class="btn primary" id="editBtn">Edit</button>`);
+    setActions(`<a class="btn" href="#/stock">← Product variants</a>${p.template_id ? `<a class="btn" href="#/product/${p.template_id}" title="Pictures, website settings and every variant">Product: ${esc(p.name)} →</a>` : ''}${canItems ? '<button class="btn ok" id="addStk">＋ Add stock</button>' : ''}<button class="btn" id="adjBtn">Correct stock</button><button class="btn" id="lblBtn">${icon('printer')} Labels</button><button class="btn primary" id="editBtn">Edit</button>`);
     el.innerHTML = `
       ${pics.length ? `<div class="card item-gallery"><img class="ig-main" id="igMain" src="${esc(pics[0])}" alt="">
         ${pics.length > 1 ? `<div class="ig-thumbs">${pics.map((u, i) => `<img src="${esc(u)}" data-pic="${i}" class="${i === 0 ? 'on' : ''}" alt="" loading="lazy">`).join('')}</div>` : ''}</div>`

@@ -1,5 +1,6 @@
 // Products, stock, suppliers, purchases and dispatches (warehouse → shop, or between any places).
 import * as D from '../db.js';
+import { ensureTemplates } from './templates.js';
 import { route, fail, toInt, toMoney, str, need, isDate, userLocation, canSeeCost } from '../util.js';
 
 const { all, get, run, tx, now, today, round2 } = D;
@@ -80,6 +81,15 @@ route('GET', '/api/product-meta', 'any', () => ({
 route('GET', '/api/products/:id', 'any', ({ params, user }) => {
   const id = toInt(params.id);
   const p = get('SELECT * FROM products WHERE id = ?', id) || fail(404, 'Item not found');
+  // the pictures of its product: those of its colour first, then those for all colours
+  const t = p.template_id ? get('SELECT images, image_colors FROM product_templates WHERE id = ?', p.template_id) : null;
+  if (t && t.images) {
+    let imgs = [], cols = [];
+    try { imgs = JSON.parse(t.images) || []; cols = JSON.parse(t.image_colors || '[]') || []; } catch { imgs = []; }
+    const mine = imgs.filter((u, i) => p.color && String(cols[i] || '').toLowerCase() === p.color.toLowerCase());
+    const allc = imgs.filter((u, i) => !cols[i]);
+    p.images = JSON.stringify([...mine, ...allc].length ? [...mine, ...allc] : imgs);
+  }
   const stock = all(
     `SELECT l.id AS location_id, l.name, l.type, COALESCE(s.qty, 0) AS qty
      FROM locations l LEFT JOIN stock s ON s.location_id = l.id AND s.product_id = ?
@@ -123,9 +133,10 @@ route('POST', '/api/products', ['add_items', 'buy'], ({ body, user }) => tx(() =
       id, barcode, name, category, size, color, cost, v.sale_price !== undefined && v.sale_price !== '' && v.sale_price !== null ? toMoney(v.sale_price) : price, str(v.article_no, 40) || article, now());
     const opening = toInt(v.opening_qty, 0);
     if (opening) D.moveStock(id, openingLoc, opening, 'opening', null, null, user.id, 'Opening stock');
-    created.push({ ...get('SELECT * FROM products WHERE id = ?', id), stock_total: opening });
+    created.push({ id, stock_total: opening });
   }
-  return hideCost(user, created);
+  ensureTemplates(); // (they join the product with their name, or make one)
+  return hideCost(user, created.map((c) => ({ ...get('SELECT * FROM products WHERE id = ?', c.id), stock_total: c.stock_total })));
 }));
 
 route('PUT', '/api/products/:id', 'add_items', ({ params, body, user }) => {
@@ -144,6 +155,9 @@ route('PUT', '/api/products/:id', 'add_items', ({ params, body, user }) => {
   };
   run('UPDATE products SET name = ?, category = ?, article_no = ?, size = ?, color = ?, barcode = ?, cost_price = ?, sale_price = ?, active = ?, updated_at = ? WHERE id = ?',
     f.name, f.category, f.article, f.size, f.color, f.barcode, f.cost, f.price, f.active, now(), id);
+  // a variant given another name moves to the product with that name (or a new one)
+  if (f.name.trim().toLowerCase() !== p.name.trim().toLowerCase()) { run('UPDATE products SET template_id = NULL WHERE id = ?', id); ensureTemplates(); }
+  else ensureTemplates();
   return hideCost(user, [get('SELECT * FROM products WHERE id = ?', id)])[0];
 });
 
@@ -157,6 +171,25 @@ export function cleanImages(list) {
 route('PUT', '/api/products/:id/images', ['add_items', 'buy'], ({ params, body }) => tx(() => {
   const p = get('SELECT * FROM products WHERE id = ?', toInt(params.id)) || fail(404, 'Item not found');
   const images = cleanImages(body.images);
+  // (pictures belong to the product: for one colour when the item has a colour and "same" is not switched off)
+  ensureTemplates();
+  const tid = get('SELECT template_id FROM products WHERE id = ?', p.id).template_id;
+  const t = get('SELECT * FROM product_templates WHERE id = ?', tid);
+  if (t) {
+    let list = [], cols = [];
+    try { list = JSON.parse(t.images || '[]') || []; cols = JSON.parse(t.image_colors || '[]') || []; } catch { list = []; cols = []; }
+    const mine = (c) => (p.color ? (c || '').toLowerCase() === p.color.toLowerCase() : !c);
+    const keep = list.map((u, i) => [u, cols[i] ?? null]).filter(([, c]) => !mine(c));
+    const add = (images ? JSON.parse(images) : []).map((u) => [u, p.color || null]);
+    const all2 = p.color ? [...keep.filter(([, c]) => !c), ...add, ...keep.filter(([, c]) => c)] : [...add, ...keep];
+    // pictures for all colours first, then each colour's in the product's colour order
+    // (when no picture is for all colours, the website shows the first colour's as the main ones)
+    let order = [];
+    try { order = (JSON.parse(t.colors || '[]') || []).map((c) => String(c.name).toLowerCase()); } catch { order = []; }
+    const rank = (c) => (c ? 1 + (order.indexOf(c.toLowerCase()) + 1 || order.length + 1) : 0);
+    const final = all2.map((x, i) => [x, i]).sort((a, b) => rank(a[0][1]) - rank(b[0][1]) || a[1] - b[1]).map(([x]) => x);
+    run('UPDATE product_templates SET images = ?, image_colors = ?, updated_at = ? WHERE id = ?', final.length ? JSON.stringify(final.map((x) => x[0])) : null, final.length ? JSON.stringify(final.map((x) => x[1])) : null, now(), t.id);
+  }
   const ids = body.same === false ? [p.id] : all("SELECT id FROM products WHERE name = ? COLLATE NOCASE AND IFNULL(color, '') = ? COLLATE NOCASE", p.name, p.color || '').map((r) => r.id);
   for (const id of ids) run('UPDATE products SET images = ?, updated_at = ? WHERE id = ?', images, now(), id);
   return { updated: ids.length, images: images ? JSON.parse(images) : [] };

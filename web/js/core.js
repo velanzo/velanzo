@@ -362,7 +362,7 @@ const NAV = [
   { href: 'customers', label: 'Customers', icon: 'users', show: () => can('sell') || isAdmin() },
   { href: 'vouchers', label: 'Vouchers', icon: 'tag', show: () => isAdmin() },
   { href: 'labels', label: 'Barcodes', icon: 'printer', show: () => can('add_items') || can('buy') },
-  { href: 'stock', label: 'Stock', icon: 'box', show: () => true },
+  { href: 'stock', label: 'Stock', icon: 'box', show: () => true, sub: [['products', 'Products', () => true], ['stock', 'Product variants', () => true]] },
   { href: 'expenses', label: 'Expenses', icon: 'wallet', show: () => can('expenses') },
   { href: 'suppliers', label: 'Suppliers', icon: 'users', show: () => can('buy') },
   { href: 'reports', label: 'Reports', icon: 'chart', show: () => isAdmin() || (can('reports') && can('see_cost')) },
@@ -386,10 +386,15 @@ function navHtml() {
   const extra = wide.slice(6); // shown on the bar only on a wide screen, under More on a narrow one (never both)
   const more = visible.filter((n) => !wide.includes(n));
   const link = (n, cls = '') => `<a href="#/${n.href}" data-nav="${n.href}"${cls ? ` class="${cls}"` : ''}>${icon(n.icon)}<span>${esc(n.label)}</span>${n.badge ? `<span class="badge hidden" data-badge="${n.badge}"></span>` : ''}</a>`;
-  const inMore = [...extra.map((n) => link(n, 'narrow-only')), ...more.map((n) => link(n))];
+  // a tab with choices (Stock ▸ Products, Product variants): opens on a click or when the mouse is over it
+  const subLinks = (n, cls = '') => n.sub.filter(([, , show]) => show()).map(([h, l]) => `<a href="#/${h}" data-nav="${n.href}"${cls ? ` class="${cls}"` : ''}>${icon(n.icon)}<span>${esc(l)}</span></a>`).join('');
+  const subTab = (n, cls = '') => `<details class="more nav-sub${cls ? ' ' + cls : ''}" data-sub="${n.href}"><summary data-nav="${n.href}">${icon(n.icon)}<span>${esc(n.label)}</span><i class="caret">▾</i></summary>
+    <div class="more-list">${subLinks(n)}</div></details>`;
+  const tab = (n, cls = '') => (n.sub ? subTab(n, cls) : link(n, cls));
+  const inMore = [...extra.map((n) => (n.sub ? subLinks(n, 'narrow-only') : link(n, 'narrow-only'))), ...more.map((n) => (n.sub ? subLinks(n) : link(n)))];
   // Demo mode is turned on and off here (always the last line of More).
   inMore.push(`<a href="#" data-demo="1" class="demo-toggle">${icon('play')}<span>${App.demo ? 'Leave Demo mode' : 'Demo mode (try things safely)'}</span></a>`);
-  return main.map((n) => link(n)).join('') + extra.map((n) => link(n, 'wide-only')).join('') + `<details class="more" id="moreMenu"><summary>${icon('menu')}<span>More</span></summary>
+  return main.map((n) => tab(n)).join('') + extra.map((n) => tab(n, 'wide-only')).join('') + `<details class="more" id="moreMenu"><summary>${icon('menu')}<span>More</span></summary>
     <div class="more-list">${inMore.join('')}</div></details>`;
 }
 
@@ -445,6 +450,11 @@ function renderShell() {
   if (App.demo) Demo.bindStrip($('#shell'));
   $('#leaveDemoBtn')?.addEventListener('click', (e) => { e.preventDefault(); closeMenus(); Demo.leave(); });
   // (the More menu is drawn again when switches change, so this listens on the bar itself)
+  // a tab with choices (Stock) opens when the mouse is over it, and closes when it leaves (a click opens it too)
+  if (window.matchMedia?.('(hover: hover)').matches) {
+    $('#nav').addEventListener('mouseover', (e) => { const d = e.target.closest('.nav-sub'); if (d && !d.open) { closeMenus(); d.open = true; } });
+    $('#nav').addEventListener('mouseout', (e) => { const d = e.target.closest('.nav-sub'); if (d && !d.contains(e.relatedTarget)) d.open = false; });
+  }
   $('#nav').addEventListener('click', (e) => {
     const d = e.target.closest('[data-demo]');
     if (!d) return;
@@ -470,8 +480,15 @@ function renderShell() {
 }
 // The More list is drawn over the page (position: fixed), so a menu bar that scrolls sideways (two rows,
 // phones) can never clip it - clipping is why More sometimes looked like it did not open.
-function placeMore() {
-  const d = $('#moreMenu'), list = d && $('.more-list', d);
+// In a tab's choices only the page that is open is marked (Products for a product's page, Product variants for a variant's).
+function markSubTabs() {
+  const path = String(App.view?.path || location.hash.slice(2)).split('?')[0];
+  const here = /^products$|^product\//.test(path) ? '#/products' : /^stock$|^products\/\d/.test(path) ? '#/stock' : '';
+  $$('#nav .nav-sub .more-list a, #nav .more-list a.narrow-only').forEach((a) => { if (a.closest('.nav-sub') || a.getAttribute('href') === '#/products' || a.getAttribute('href') === '#/stock') a.classList.toggle('active', a.getAttribute('href') === here); });
+}
+// (the same for a tab with choices, like Stock)
+function placeMore(d = $('#moreMenu')) {
+  const list = d && $('.more-list', d);
   if (!d || !list || !d.open) return;
   const r = d.querySelector('summary').getBoundingClientRect();
   const w = Math.min(list.offsetWidth || 240, window.innerWidth - 16);
@@ -479,8 +496,8 @@ function placeMore() {
   list.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - w - 8)))}px`;
   list.style.maxHeight = `${Math.max(160, window.innerHeight - r.bottom - 20)}px`;
 }
-document.addEventListener('toggle', (e) => { if (e.target.id === 'moreMenu') placeMore(); }, true);
-window.addEventListener('resize', placeMore);
+document.addEventListener('toggle', (e) => { if (e.target.id === 'moreMenu' || e.target.classList?.contains('nav-sub')) placeMore(e.target); }, true);
+window.addEventListener('resize', () => { placeMore(); for (const d of $$('#nav .nav-sub[open]')) placeMore(d); });
 document.addEventListener('scroll', (e) => { if (e.target.id === 'nav') placeMore(); }, true);
 
 function closeMenus(e) {
@@ -535,7 +552,8 @@ async function remoteChanged(tables) {
         if (html !== nav.dataset.html) {
           const wasOpen = $('#moreMenu')?.open;
           nav.innerHTML = html; nav.dataset.html = html;
-          $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (App.view?.nav || App.view?.path?.split('/')[0])));
+          $$('#nav a, #nav summary[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === (App.view?.nav || App.view?.path?.split('/')[0])));
+          markSubTabs();
           fitNav();
           if (wasOpen && $('#moreMenu')) { $('#moreMenu').open = true; placeMore(); }
         }
@@ -625,7 +643,8 @@ async function router({ quiet = false } = {}) {
   $('#freshBar')?.remove();
   App.view = { pattern: found.pattern, nav: found.nav, path };
   const nav = found.nav || path.split('/')[0];
-  $$('#nav a, #gearBtn').forEach((a) => a.classList.toggle('active', a.dataset.nav === nav));
+  $$('#nav a, #gearBtn, #nav summary[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === nav));
+  markSubTabs();
   setTitle(typeof found.title === 'function' ? found.title(params) : found.title);
   setActions('');
   // fresh element each time so a slow, older page can never draw over a newer one

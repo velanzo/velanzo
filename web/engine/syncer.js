@@ -46,6 +46,8 @@ export function createSyncer({ system, rpc, now = localNow, onProgress = () => {
     const mayPush = info.user_id || info.device.location_id == null;
     // changes an older version noted as refused only because the cloud was not up to date: send them again
     if (mayPush) await system('requeueOutdated');
+    // items from a computer that has not updated yet join their product (made here the same way as everywhere)
+    if (mayPush) await system('ensureTemplates');
     for (let round = 0; mayPush && round < 1000; round++) {
       const groups = await system('outbox', batch);
       if (!groups.length) break;

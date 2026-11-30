@@ -222,6 +222,17 @@ label.field > .input, label.field > select, label.field > textarea, label.field 
 .ig-thumbs { display: flex; flex-wrap: wrap; gap: 8px; max-width: 420px; }
 .ig-thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 2px solid transparent; }
 .ig-thumbs img.on { border-color: var(--accent); }
+.swatch { display: inline-block; width: 13px; height: 13px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .15); vertical-align: -2px; margin-right: 5px; }
+.tf-cols { display: grid; gap: 6px; margin: 6px 0 8px; max-width: 520px; }
+.tf-col { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; align-items: center; }
+.tf-col input[type=color] { width: 44px; height: 38px; padding: 2px; border: 1px solid var(--line-2); border-radius: 9px; background: #fff; cursor: pointer; }
+.pic-wrap { display: grid; gap: 6px; align-content: start; }
+.nav-sub > summary .caret { font-style: normal; font-size: 11px; opacity: .8; margin-left: -2px; }
+.nav-sub .more-list { min-width: 210px; }
+.nav-sub .more-list { overflow: visible !important; }
+.nav-sub .more-list::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; height: 10px; } /* (the mouse can go down to the list) */
+.tabnav > .more > summary.active { background: #fff; color: var(--accent); box-shadow: 0 3px 10px rgba(0, 0, 0, .14); }
+.nav-sub .more-list a.active { background: var(--accent-soft); color: var(--accent); }
 .pic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
 .pic { position: relative; aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; background: var(--bg); border: 2px solid transparent; }
 .pic.main { border-color: var(--accent); }
@@ -817,7 +828,7 @@ tr.del-on > td { background: #fdecec !important; }
 @media print { .shell.reporter .tabnav { display: none !important; } }
 
 /* More: drawn over the page so a sideways-scrolling menu bar cannot clip it (placed by placeMore() in core.js) */
-#moreMenu > .more-list { position: fixed; right: auto; overflow-y: auto; }
+#moreMenu > .more-list, #nav .nav-sub > .more-list { position: fixed; right: auto; overflow-y: auto; }
 .att-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
 .sc-wrap { overflow-x: auto; margin: 6px 0 8px; }
 .sc-tbl td { padding: 4px; } .sc-tbl input.input.sm { min-width: 56px; text-align: center; } .sc-tbl td:first-child input { min-width: 110px; text-align: left; }

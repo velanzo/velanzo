@@ -40,11 +40,12 @@ export const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 // ---------- Schema ----------
 // Tables shared with the cloud (and in backups), in parent → child order.
-export const SYNC_TABLES = ['settings', 'locations', 'users', 'suppliers', 'customers', 'products', 'movements', 'purchases', 'purchase_items',
+export const SYNC_TABLES = ['settings', 'locations', 'users', 'suppliers', 'customers', 'product_templates', 'products', 'movements', 'purchases', 'purchase_items',
   'supplier_payments', 'dispatches', 'dispatch_items', 'sales', 'sale_items', 'customer_payments', 'expenses', 'vouchers', 'checks_done'];
 // (tables added after the first version get their outbox triggers in their own migration)
-const LATER_TABLES = ['vouchers', 'customers', 'customer_payments', 'checks_done'];
-export const BACKUP_TABLES = [...SYNC_TABLES.slice(0, 6), 'stock', ...SYNC_TABLES.slice(6)];
+const LATER_TABLES = ['vouchers', 'customers', 'customer_payments', 'checks_done', 'product_templates'];
+// (stock right after the items)
+export const BACKUP_TABLES = SYNC_TABLES.flatMap((t) => (t === 'products' ? [t, 'stock'] : [t]));
 export const BACKUP_VERSION = 3;
 // Several computers on the same records (see the last migration):
 // - these documents have a status and lines that belong together: a change made on old information is refused by the cloud;
@@ -54,12 +55,13 @@ export const MERGE_COLS = {
   locations: ['name', 'code', 'type', 'address', 'phone', 'perms', 'active'],
   users: ['name', 'role', 'location_id', 'perms', 'pin_salt', 'pin_hash', 'email', 'active'],
   suppliers: ['name', 'phone', 'address', 'notes'],
-  products: ['barcode', 'name', 'category', 'size', 'color', 'cost_price', 'sale_price', 'active', 'updated_at', 'article_no', 'images', 'online', 'web'],
+  products: ['barcode', 'name', 'category', 'size', 'color', 'cost_price', 'sale_price', 'active', 'updated_at', 'article_no', 'images', 'online', 'web', 'template_id'],
+  product_templates: ['name', 'category', 'article_no', 'sale_price', 'cost_price', 'sizes', 'colors', 'images', 'image_colors', 'web', 'online', 'position', 'active', 'web_id', 'updated_at'],
   vouchers: ['code', 'kind', 'value', 'min_bill', 'expires', 'max_uses', 'note', 'active'],
 };
 
 // Each entry is one schema version of this device's database. Never edit an old entry; add a new one.
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
   CREATE TABLE locations (
@@ -272,12 +274,12 @@ const MIGRATIONS = [
   ALTER TABLE sales ADD COLUMN rev INTEGER;
   ALTER TABLE outbox ADD COLUMN base TEXT;
   ${VERSIONED_TABLES.map((t) => baseTrigger(t, 'OLD.rev')).join('\n')}
-  ${Object.entries(MERGE_COLS).map(([t, cols]) => baseTrigger(t, mergeBase(t === 'products' ? cols.filter((c) => !['article_no', 'images', 'online', 'web'].includes(c)) : cols))).join('\n')}
+  ${Object.entries(MERGE_COLS).map(([t, cols]) => baseTrigger(t, mergeBase(t === 'products' ? cols.filter((c) => !['article_no', 'images', 'online', 'web', 'template_id'].includes(c)) : cols))).filter((_, i) => Object.keys(MERGE_COLS)[i] !== 'product_templates').join('\n')}
   `,
   // Article number: the style code of an item (the same for all its sizes and colours), printed on its label.
   `
   ALTER TABLE products ADD COLUMN article_no TEXT;
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'images' && c !== 'online' && c !== 'web')))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['images', 'online', 'web', 'template_id'].includes(c))))}
   `,
   // Customers and money they still owe: a bill can be confirmed with part (or none) of it paid. What is paid later is a
   // customer payment against that bill; a bill's open balance = total − paid at the counter − its customer payments.
@@ -330,20 +332,64 @@ const MIGRATIONS = [
   // Pictures of an item: a JSON list of picture addresses (saved online), the first one is the main picture.
   `
   ALTER TABLE products ADD COLUMN images TEXT;
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'online' && c !== 'web')))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['online', 'web', 'template_id'].includes(c))))}
   `,
   // The website: "Show on website" per item (null never, 1 shown, 0 switched off), and the website order a bill is for.
   `
   ALTER TABLE products ADD COLUMN online INTEGER;
   ALTER TABLE sales ADD COLUMN online_ref TEXT;
   CREATE INDEX idx_sales_online ON sales(online_ref);
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'web')))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['web', 'template_id'].includes(c))))}
   `,
   // The website details of an item (description, fit, department, badge, compare-at price, size chart), as JSON.
   // The same for every size and colour of the item (the website has one product per item name).
   `
   ALTER TABLE products ADD COLUMN web TEXT;
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'template_id')))}
+  `,
+  // Products (templates) and their variants: a product has the settings the website shows (name, category, price,
+  // sizes, colours, size chart, description, pictures …); each variant (one size and colour) has its barcode, price
+  // and stock. The items there were become variants of products made from them, one product per name: its number is
+  // that of its first variant, so every computer (and the cloud, part 19) makes the very same products without sending
+  // anything. (Product numbers made later come from newId, like every record.)
+  `
+  CREATE TABLE product_templates (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT, article_no TEXT,
+    sale_price REAL NOT NULL DEFAULT 0,
+    cost_price REAL,
+    sizes TEXT, colors TEXT,
+    images TEXT, image_colors TEXT,
+    web TEXT,
+    online INTEGER,
+    position INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    web_id TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT
+  );
+  ALTER TABLE products ADD COLUMN template_id INTEGER;
+  CREATE INDEX idx_products_tpl ON products(template_id);
+  ${outboxTriggers('product_templates')}
+  ${baseTrigger('product_templates', mergeBase(MERGE_COLS.product_templates))}
   ${baseTrigger('products', mergeBase(MERGE_COLS.products))}
+  CREATE TEMP TABLE _was AS SELECT applying FROM sync_ctx;
+  UPDATE sync_ctx SET applying = 1;
+  INSERT INTO product_templates(id, name, category, article_no, sale_price, cost_price, sizes, colors, images, web, online, active, created_at, updated_at)
+    SELECT g.id, TRIM(f.name), f.category, f.article_no, IFNULL(g.price, 0), f.cost_price, g.sizes, g.colors,
+      (SELECT images FROM products x WHERE LOWER(TRIM(x.name)) = g.k AND x.images IS NOT NULL ORDER BY x.id LIMIT 1),
+      (SELECT web FROM products x WHERE LOWER(TRIM(x.name)) = g.k AND x.web IS NOT NULL ORDER BY x.id LIMIT 1),
+      g.online, g.active, f.created_at, f.updated_at
+    FROM (SELECT MIN(id) AS id, LOWER(TRIM(name)) AS k, MIN(CASE WHEN sale_price > 0 THEN sale_price END) AS price,
+            MAX(online) AS online, MAX(active) AS active,
+            (SELECT json_group_array(s) FROM (SELECT size AS s FROM products y WHERE LOWER(TRIM(y.name)) = LOWER(TRIM(p.name)) AND IFNULL(size, '') <> '' GROUP BY size ORDER BY MIN(id))) AS sizes,
+            (SELECT json_group_array(json_object('name', c, 'hex', NULL)) FROM (SELECT color AS c FROM products y WHERE LOWER(TRIM(y.name)) = LOWER(TRIM(p.name)) AND IFNULL(color, '') <> '' GROUP BY color ORDER BY MIN(id))) AS colors
+          FROM products p GROUP BY LOWER(TRIM(name))) g
+    JOIN products f ON f.id = g.id
+    WHERE true ON CONFLICT(id) DO NOTHING;
+  UPDATE products SET template_id = (SELECT t.id FROM product_templates t WHERE LOWER(TRIM(t.name)) = LOWER(TRIM(products.name)) ORDER BY t.id LIMIT 1) WHERE template_id IS NULL;
+  UPDATE sync_ctx SET applying = (SELECT applying FROM _was);
+  DROP TABLE _was;
   `,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;

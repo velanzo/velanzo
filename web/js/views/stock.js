@@ -7,7 +7,7 @@ const STOCK_VIEW_KEY = 'vz_stock_view';
 const stockView = () => { try { return localStorage.getItem(STOCK_VIEW_KEY) === 'board' ? 'board' : 'list'; } catch { return 'list'; } };
 
 View('stock', {
-  title: 'Stock',
+  title: 'Product variants',
   async render({ el, query }) {
     const meta = await GET('/api/product-meta');
     const st = {
@@ -171,19 +171,19 @@ View('stock', {
 });
 
 // Add pieces of an item that are here but not entered yet (or arrived without a purchase). Noted in the item's history.
-function openAddStock(p, locId, onDone, rows = []) {
+function openAddStock(p, locId, onDone, rows = [], { all = false } = {}) {
   const places = isAdmin() ? App.locations.filter((l) => l.active) : App.locations.filter((l) => l.id === App.user.location_id);
   const def = Number(locId) || (isAdmin() ? defLoc(places, App.settings.default_location || places[0]?.id) : App.user.location_id);
   // the other sizes of this item in the same colour, to add them in one go
-  const sibs = rows.filter((r) => r.name.toLowerCase() === p.name.toLowerCase() && (r.color || '') === (p.color || ''));
+  const sibs = all ? rows : rows.filter((r) => r.name.toLowerCase() === p.name.toLowerCase() && (r.color || '') === (p.color || ''));
   const list = sibs.length > 1 ? sibs : [p];
   const m = modal({
-    title: `Add stock: ${p.name}${p.color ? ' · ' + p.color : ''}`,
+    title: `Add stock: ${p.name}${p.color && !all ? ' · ' + p.color : ''}`,
     body: `<div class="form-grid">
       <label class="field">Where are the pieces?<select class="input" id="asLoc" ${places.length < 2 ? 'disabled' : ''}>${options(places, def)}</select></label>
       <label class="field">Note (optional)<input class="input" id="asNote" placeholder="e.g. found in the back room"></label></div>
       <div class="table-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>Size</th><th>Barcode</th><th class="r">Now</th><th class="c">Add pieces</th></tr></thead><tbody>
-        ${list.map((r) => `<tr><td><b>${esc(r.size || '—')}</b>${r.color && list.length === 1 ? ' ' + esc(r.color) : ''}</td><td class="mono small">${esc(r.barcode)}</td><td class="r" data-now="${r.id}">${r.qty ? (r.qty[def] || 0) : '—'}</td>
+        ${list.map((r) => `<tr><td><b>${esc(r.size || '—')}</b>${r.color && (list.length === 1 || all) ? ' ' + esc(r.color) : ''}</td><td class="mono small">${esc(r.barcode)}</td><td class="r" data-now="${r.id}">${r.qty ? (r.qty[def] || 0) : '—'}</td>
           <td class="c"><input class="input sm num" style="width:90px;text-align:center" data-asq="${r.id}" inputmode="numeric" placeholder="0" ${r.id === p.id ? 'autofocus' : ''}></td></tr>`).join('')}</tbody></table></div>
       <label class="check" style="margin-top:12px"><input type="checkbox" id="asLbl" checked> Put a barcode label for each added piece on the Barcodes list</label>`,
     footer: '<button class="btn" data-close>Cancel</button><button class="btn ok" id="asGo">＋ Add to stock</button>',
