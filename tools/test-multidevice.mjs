@@ -709,6 +709,22 @@ await scenario('39. A product changed on a shop computer reaches every computer'
     'the other owner computer: new price on every variant, the description, Show on website, and the new XL variant');
 });
 
+await scenario('40. Two computers mark the same website order paid before they synced', async () => {
+  const p = await newItem(10);
+  await A.call('POST', '/api/dispatches', { from_location_id: WH, to_location_id: S1, items: [{ product_id: p.id, qty: 4 }] }).catch(() => null);
+  await allSynced();
+  const sale = (d) => d.call('POST', '/api/sales', { location_id: S1, online_ref: 'VZ-TWICE1', payment_method: 'cash', items: [{ product_id: p.id, qty: 1, price: 1000 }] });
+  await sale(A); await sale(B);
+  const ra = await A.sync(), rb = await B.sync();
+  ok(ra.refused + rb.refused === 1, 'the cloud keeps one bill and refuses the other');
+  await A.sync(); await B.sync(); await A.sync();
+  const n = (await db.query("select count(*)::int as n from sales where online_ref = 'VZ-TWICE1' and status = 'done'")).rows[0].n;
+  ok(n === 1, 'one bill for the order in the cloud');
+  ok((await A.sql("SELECT COUNT(*) AS n FROM sales WHERE online_ref = 'VZ-TWICE1'"))[0].n === 1 && (await B.sql("SELECT COUNT(*) AS n FROM sales WHERE online_ref = 'VZ-TWICE1'"))[0].n === 1, 'both computers have just that one');
+  ok((await stockAt(A, S1, p.id)) === (await cloudStock(S1, p.id)) && (await stockAt(B, S1, p.id)) === (await cloudStock(S1, p.id)), 'the piece came off once, the same everywhere');
+  await clearErrors(A); await clearErrors(B);
+});
+
 await sameEverywhere(A, B, '\nFinally: the two owner computers hold exactly the same data');
 for (const d of [A, B, SHOP]) await d.stop();
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed:\n - ${failures.join('\n - ')}` : `\nAll ${passed} multi-computer checks passed.`);
