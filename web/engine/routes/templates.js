@@ -157,7 +157,8 @@ route('PUT', '/api/templates/:id', ['add_items', 'buy'], ({ params, body, user }
   if (key(f.name) !== key(t.name) && get('SELECT id FROM product_templates WHERE LOWER(TRIM(name)) = ? AND id <> ?', key(f.name), t.id)) fail(409, `There is already a product "${f.name}"`);
   if (!canSeeCost(user)) f.cost_price = t.cost_price;
   const web = body.web === undefined ? t.web : body.web === null ? null : JSON.stringify(cleanWeb(body.web));
-  if (web) { const w = JSON.parse(web); if (w.compare_at && f.sale_price && w.compare_at <= f.sale_price) fail(400, `The compare-at price must be higher than the price (${f.sale_price}).`); }
+  // (the compare-at price is the website's: above the online price when there is one)
+  if (web) { const w = JSON.parse(web); const shown = w.online_price || f.sale_price; if (w.compare_at && shown && w.compare_at <= shown) fail(400, `The compare-at price must be higher than the price on the website (${shown}).`); }
   run(`UPDATE product_templates SET name = ?, category = ?, article_no = ?, sale_price = ?, cost_price = ?, sizes = ?, colors = ?, web = ?, position = ?, active = ?, updated_at = ? WHERE id = ?`,
     f.name, f.category, f.article_no, f.sale_price, f.cost_price, f.sizes, f.colors, web, f.position, f.active, now(), t.id);
   // what every variant shares follows the product; a variant's own price stays (only those at the old price change)
@@ -236,4 +237,38 @@ route('DELETE', '/api/templates/:id/variants/:vid', ['add_items', 'buy'], ({ par
   for (const s2 of stock) D.moveStock(v.id, s2.location_id, -s2.qty, 'adjust', null, null, user.id, 'Variant removed');
   run('DELETE FROM products WHERE id = ?', v.id);
   return { deleted: true };
+}));
+
+// The variants table, edited in place on the product page: price, online price and the pieces at each place.
+// changes: [{ id, sale_price?, online_price? ('' = none), qty?: { location_id: count } }]
+route('POST', '/api/templates/:id/variants/edit', ['add_items', 'buy', 'correct_stock'], ({ params, body, user }) => tx(() => {
+  const t = get('SELECT * FROM product_templates WHERE id = ?', toInt(params.id)) || fail(404, 'Product not found');
+  let prices = 0, counts = 0;
+  for (const c of (Array.isArray(body.changes) ? body.changes : []).slice(0, 500)) {
+    const v = get('SELECT * FROM products WHERE id = ? AND template_id = ?', toInt(c.id), t.id) || fail(404, 'A variant is not part of this product');
+    const priceSet = c.sale_price !== undefined, onlineSet = c.online_price !== undefined;
+    if (priceSet || onlineSet) {
+      if (!(user.owner || user.perms.includes('add_items') || user.perms.includes('buy'))) fail(403, 'Changing prices is switched off for you');
+      const price = priceSet ? toMoney(c.sale_price) : v.sale_price;
+      if (price < 0) fail(400, 'A price cannot be negative');
+      const online = onlineSet ? (c.online_price === '' || c.online_price === null || !(Number(c.online_price) > 0) ? null : toMoney(c.online_price)) : v.online_price;
+      if (price !== v.sale_price || (online ?? null) !== (v.online_price ?? null)) {
+        run('UPDATE products SET sale_price = ?, online_price = ?, updated_at = ? WHERE id = ?', price, online, now(), v.id);
+        prices++;
+      }
+    }
+    if (c.qty && typeof c.qty === 'object') {
+      for (const [loc, val] of Object.entries(c.qty)) {
+        if (val === '' || val === null || val === undefined) continue;
+        if (!(user.owner || user.perms.includes('correct_stock'))) fail(403, 'Correcting stock is switched off for you');
+        const lid = user.owner ? toInt(loc) : (toInt(loc) === user.location_id ? user.location_id : fail(403, 'You can only change the stock of your own place'));
+        get('SELECT id FROM locations WHERE id = ?', lid) || fail(400, 'Unknown place');
+        const n = toInt(val, NaN);
+        if (!Number.isFinite(n) || Math.abs(n) > 100000) fail(400, `“${val}” is not a number of pieces`);
+        const cur = D.stockQty(v.id, lid);
+        if (n !== cur) { D.moveStock(v.id, lid, n - cur, 'adjust', null, null, user.id, str(body.reason, 200) || 'Changed on the product page'); counts++; }
+      }
+    }
+  }
+  return { prices, counts };
 }));

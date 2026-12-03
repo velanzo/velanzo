@@ -103,4 +103,29 @@ ok(!('variants' in pl.update[0].fields), 'before that, no variants are sent');
 const m = await call('POST', '/api/online/match', { items: [{ product_id: 'site-uuid-1', name: 'Old name on the site', size: 'L', color: 'Black' }] });
 ok(m[0].product_id === xl.id, 'a website order line (by the website\'s product id, size and colour) finds the exact variant');
 
+
+// ---- online prices; editing the variants table in place ----
+{
+  const { product: op } = await call('POST', '/api/templates', { name: 'Online Price Tee', sale_price: 1500, sizes: 'M, L', colors: [{ name: 'White', hex: '#ffffff' }] });
+  const vs = (await call('GET', `/api/templates/${op.id}`)).variants;
+  const vm = vs.find((v) => v.size === 'M'), vl = vs.find((v) => v.size === 'L');
+  let r3 = await call('POST', `/api/templates/${op.id}/variants/edit`, { changes: [
+    { id: vm.id, qty: { [STORE]: '5' } }, { id: vl.id, sale_price: '1600', online_price: '1450', qty: { [STORE]: '3' } }] });
+  ok(r3.prices === 1 && r3.counts === 2 && D.stockQty(vm.id, STORE) === 5 && D.stockQty(vl.id, STORE) === 3, 'Edit stock: counts and prices changed in one go');
+  ok(D.get('SELECT sale_price, online_price FROM products WHERE id = ?', vl.id).online_price === 1450, 'L has its own online price (1,450) and shop price (1,600)');
+  await call('PUT', `/api/templates/${op.id}/online`, { on: true });
+  let pp = await call('POST', '/api/website/plan', { site_products: [], site_categories: [], site_variants: true });
+  let wp = pp.create.find((x) => x._template_id === op.id);
+  ok(wp.price === 1500 && wp.variants.find((v) => v.size === 'M').price === 1500 && wp.variants.find((v) => v.size === 'L').price === 1450, 'no online price on the product: the website shows the shop price, L its own 1,450');
+  await call('PUT', `/api/templates/${op.id}`, { web: { online_price: 1399, compare_at: 1800 } });
+  pp = await call('POST', '/api/website/plan', { site_products: [], site_categories: [], site_variants: true });
+  wp = pp.create.find((x) => x._template_id === op.id);
+  ok(wp.price === 1399 && wp.compare_at === 1800 && wp.variants.find((v) => v.size === 'M').price === 1399 && wp.variants.find((v) => v.size === 'L').price === 1450, 'online price 1,399 on the product: the website shows 1,399 (L keeps its own 1,450)');
+  ok(D.get('SELECT sale_price FROM products WHERE id = ?', vm.id).sale_price === 1500, 'the shop price does not change');
+  await fails(400, () => call('PUT', `/api/templates/${op.id}`, { web: { online_price: 1399, compare_at: 1300 } }), 'a compare-at price under the online price is refused');
+  r3 = await call('POST', `/api/templates/${op.id}/variants/edit`, { changes: [{ id: vl.id, online_price: '' }] });
+  ok(D.get('SELECT online_price FROM products WHERE id = ?', vl.id).online_price === null, 'emptied: L uses the product\'s online price again');
+  await fails(404, () => call('POST', `/api/templates/${op.id}/variants/edit`, { changes: [{ id: cap1.id, sale_price: '1' }] }), 'a variant of another product is refused');
+}
+
 console.log(`\nAll ${checks} product and variant checks passed.`);
