@@ -47,6 +47,8 @@ export function cleanWeb(b = {}) {
     dept: txt(b.dept, 20).trim().toUpperCase(),
     badge: BADGES.includes(String(b.badge || '')) ? String(b.badge || '') : '',
     compare_at: cmp > 0 ? cmp : null,
+    // the price on the website, when it is not the shop's (empty: the shop's price)
+    online_price: Number(b.online_price) > 0 ? Math.round(Number(b.online_price) * 100) / 100 : null,
     size_chart: null,
   };
   const sc = b.size_chart;
@@ -112,12 +114,16 @@ export function catalog(reserved = {}) {
       for (const u of main) { images.push(u); imageColors.push(null); }
       for (const [c, list] of byCol) if (c !== mainKey) list.forEach((u, j) => { images.push(u); imageColors.push({ color: c, main: Math.min(j, main.length - 1) }); });
     }
+    // the website's prices: a variant's online price, else the product's online price, else the shop's price
+    const tOnline = Number(parseJ(t.web, {})?.online_price) > 0 ? Number(parseJ(t.web, {}).online_price) : null;
+    const onlinePrice = (r) => (r.online_price > 0 ? r.online_price : tOnline ?? r.sale_price);
+    const webPrice = tOnline ?? (t.sale_price > 0 ? t.sale_price : prices.length ? Math.min(...prices) : 0);
     const stock = inStock.reduce((a, r) => a + r.free, 0);
     out.push({
       template_id: t.id, web_id: t.web_id || null, name: t.name, show: true, category: t.category || '', position: t.position || 0,
-      price: t.sale_price > 0 ? t.sale_price : prices.length ? Math.min(...prices) : 0, web: parseJ(t.web, null),
+      price: webPrice, web: parseJ(t.web, null),
       sizes, colors: colorNames.map((name) => ({ name, hex: hexOf.get(name.toLowerCase()) || null })), images, image_colors: imageColors, stock,
-      variants: live.map((r) => ({ id: r.id, size: r.size || '', color: r.color || '', price: r.sale_price, qty: r.qty, free: r.free, barcode: r.barcode })),
+      variants: live.map((r) => ({ id: r.id, size: r.size || '', color: r.color || '', price: onlinePrice(r), shop_price: r.sale_price, qty: r.qty, free: r.free, barcode: r.barcode })),
     });
   }
   return { location: loc ? { id: loc.id, name: loc.name } : null, products: out };

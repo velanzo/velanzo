@@ -55,7 +55,7 @@ export const MERGE_COLS = {
   locations: ['name', 'code', 'type', 'address', 'phone', 'perms', 'active'],
   users: ['name', 'role', 'location_id', 'perms', 'pin_salt', 'pin_hash', 'email', 'active'],
   suppliers: ['name', 'phone', 'address', 'notes'],
-  products: ['barcode', 'name', 'category', 'size', 'color', 'cost_price', 'sale_price', 'active', 'updated_at', 'article_no', 'images', 'online', 'web', 'template_id'],
+  products: ['barcode', 'name', 'category', 'size', 'color', 'cost_price', 'sale_price', 'active', 'updated_at', 'article_no', 'images', 'online', 'web', 'template_id', 'online_price'],
   product_templates: ['name', 'category', 'article_no', 'sale_price', 'cost_price', 'sizes', 'colors', 'images', 'image_colors', 'web', 'online', 'position', 'active', 'web_id', 'updated_at'],
   vouchers: ['code', 'kind', 'value', 'min_bill', 'expires', 'max_uses', 'note', 'active'],
 };
@@ -274,12 +274,12 @@ export const MIGRATIONS = [
   ALTER TABLE sales ADD COLUMN rev INTEGER;
   ALTER TABLE outbox ADD COLUMN base TEXT;
   ${VERSIONED_TABLES.map((t) => baseTrigger(t, 'OLD.rev')).join('\n')}
-  ${Object.entries(MERGE_COLS).map(([t, cols]) => baseTrigger(t, mergeBase(t === 'products' ? cols.filter((c) => !['article_no', 'images', 'online', 'web', 'template_id'].includes(c)) : cols))).filter((_, i) => Object.keys(MERGE_COLS)[i] !== 'product_templates').join('\n')}
+  ${Object.entries(MERGE_COLS).map(([t, cols]) => baseTrigger(t, mergeBase(t === 'products' ? cols.filter((c) => !['article_no', 'images', 'online', 'web', 'template_id', 'online_price'].includes(c)) : cols))).filter((_, i) => Object.keys(MERGE_COLS)[i] !== 'product_templates').join('\n')}
   `,
   // Article number: the style code of an item (the same for all its sizes and colours), printed on its label.
   `
   ALTER TABLE products ADD COLUMN article_no TEXT;
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['images', 'online', 'web', 'template_id'].includes(c))))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['images', 'online', 'web', 'template_id', 'online_price'].includes(c))))}
   `,
   // Customers and money they still owe: a bill can be confirmed with part (or none) of it paid. What is paid later is a
   // customer payment against that bill; a bill's open balance = total − paid at the counter − its customer payments.
@@ -332,20 +332,20 @@ export const MIGRATIONS = [
   // Pictures of an item: a JSON list of picture addresses (saved online), the first one is the main picture.
   `
   ALTER TABLE products ADD COLUMN images TEXT;
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['online', 'web', 'template_id'].includes(c))))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['online', 'web', 'template_id', 'online_price'].includes(c))))}
   `,
   // The website: "Show on website" per item (null never, 1 shown, 0 switched off), and the website order a bill is for.
   `
   ALTER TABLE products ADD COLUMN online INTEGER;
   ALTER TABLE sales ADD COLUMN online_ref TEXT;
   CREATE INDEX idx_sales_online ON sales(online_ref);
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['web', 'template_id'].includes(c))))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => !['web', 'template_id', 'online_price'].includes(c))))}
   `,
   // The website details of an item (description, fit, department, badge, compare-at price, size chart), as JSON.
   // The same for every size and colour of the item (the website has one product per item name).
   `
   ALTER TABLE products ADD COLUMN web TEXT;
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'template_id')))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'template_id' && c !== 'online_price')))}
   `,
   // Products (templates) and their variants: a product has the settings the website shows (name, category, price,
   // sizes, colours, size chart, description, pictures …); each variant (one size and colour) has its barcode, price
@@ -372,7 +372,7 @@ export const MIGRATIONS = [
   CREATE INDEX idx_products_tpl ON products(template_id);
   ${outboxTriggers('product_templates')}
   ${baseTrigger('product_templates', mergeBase(MERGE_COLS.product_templates))}
-  ${baseTrigger('products', mergeBase(MERGE_COLS.products))}
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products.filter((c) => c !== 'online_price')))}
   CREATE TEMP TABLE _was AS SELECT applying FROM sync_ctx;
   UPDATE sync_ctx SET applying = 1;
   INSERT INTO product_templates(id, name, category, article_no, sale_price, cost_price, sizes, colors, images, web, online, active, created_at, updated_at)
@@ -390,6 +390,11 @@ export const MIGRATIONS = [
   UPDATE products SET template_id = (SELECT t.id FROM product_templates t WHERE LOWER(TRIM(t.name)) = LOWER(TRIM(products.name)) ORDER BY t.id LIMIT 1) WHERE template_id IS NULL;
   UPDATE sync_ctx SET applying = (SELECT applying FROM _was);
   DROP TABLE _was;
+  `,
+  // A variant's price on the website, when it is not its price in the shop (null: the product's online price, or its price).
+  `
+  ALTER TABLE products ADD COLUMN online_price REAL;
+  ${baseTrigger('products', mergeBase(MERGE_COLS.products))}
   `,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;

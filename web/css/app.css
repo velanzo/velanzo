@@ -229,6 +229,8 @@ label.field > .input, label.field > select, label.field > textarea, label.field 
 .tf-sec.web h3 svg, .web-card .sec-h svg { color: #0ea5a4; }
 .sec-h { margin-bottom: 10px; }
 .web-card { border-top: 3px solid #0ea5a4; }
+.var-tbl.editing input.ve { width: 96px; text-align: right; }
+.var-tbl.editing tr:hover { background: none; }
 .swatch { display: inline-block; width: 13px; height: 13px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .15); vertical-align: -2px; margin-right: 5px; }
 .tf-cols { display: grid; gap: 6px; margin: 6px 0 8px; max-width: 520px; }
 .tf-col { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; align-items: center; }

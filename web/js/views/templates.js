@@ -90,7 +90,7 @@ View('product/:id', {
       </div>
       <div class="card web-card" style="margin-top:16px"><h3 class="sec-h">${icon('cart')} On the website</h3><dl class="kv">
           <dt>Shown</dt><dd>${online ? '<span class="pill blue">Shown on the website</span>' : '<span class="muted">Not on the website</span>'}${t.web_id ? ' <span class="muted small">(linked)</span>' : ''}</dd>
-          <dt>Price</dt><dd><b>${money(t.sale_price)}</b>${w.compare_at ? ` <s class="muted">${money(w.compare_at)}</s> <span class="pill">Save ${Math.round((1 - t.sale_price / w.compare_at) * 100)}%</span>` : ''}</dd>
+          <dt>Price</dt><dd><b>${money(Number(w.online_price) > 0 ? w.online_price : t.sale_price)}</b>${Number(w.online_price) > 0 ? ' <span class="pill blue" title="Its own price on the website">online price</span>' : ''}${w.compare_at ? ` <s class="muted">${money(w.compare_at)}</s> <span class="pill">Save ${Math.round((1 - (Number(w.online_price) > 0 ? w.online_price : t.sale_price) / w.compare_at) * 100)}%</span>` : ''}</dd>
           <dt>Fit</dt><dd>${esc(w.fit || '—')}</dd><dt>Department</dt><dd>${esc(w.dept || '—')}</dd>
           <dt>Badge</dt><dd>${w.badge ? `<span class="pill">${esc(w.badge === 'new' ? 'New' : 'Sale')}</span>` : '—'}</dd>
           <dt>Sort position</dt><dd>${t.position || 0}</dd>
@@ -98,12 +98,59 @@ View('product/:id', {
         </dl></div>
       ${w.size_chart ? `<div class="card flush" style="margin-top:16px"><div style="padding:16px 18px 0"><h3>Size chart <span class="muted small">(inches)</span></h3></div><div class="table-wrap"><table class="tbl"><thead><tr>${w.size_chart.headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
         ${w.size_chart.rows.map((r) => `<tr>${r.map((c, i) => `<td${i ? ' class="r"' : ''}>${i ? esc(c) : `<b>${esc(c)}</b>`}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>` : ''}
-      <div class="card flush" style="margin-top:16px"><div style="padding:16px 18px 0;display:flex;align-items:center;gap:10px"><h3 class="grow" style="margin:0">Variants (${d.variants.length})</h3>${canItems ? '<button class="btn sm ok" id="addStk">＋ Add stock</button>' : ''}</div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>Colour</th><th>Size</th><th>Barcode</th><th class="r">Price</th>${d.locations.map((l) => `<th class="r">${esc(l.name)}</th>`).join('')}${multi ? '<th class="r">Total</th>' : ''}${canItems ? '<th></th>' : ''}</tr></thead><tbody>
-          ${d.variants.map((v) => `<tr class="click${v.active ? '' : ' void'}" data-var="${v.id}"><td>${esc(v.color || '—')}</td><td><b>${esc(v.size || '—')}</b></td><td class="mono small">${esc(v.barcode)}</td>
-            <td class="r nowrap">${money(v.sale_price)}${v.sale_price !== t.sale_price ? ' <span class="pill" title="This variant has its own price">own</span>' : ''}</td>
-            ${d.locations.map((l) => { const q = v.qty[l.id] || 0; return `<td class="r ${qtyClass(q)}">${q}</td>`; }).join('')}${multi ? `<td class="r"><b>${v.total}</b></td>` : ''}${canItems ? `<td class="c">${v.active ? `<button class="icon-btn" data-rmvar="${v.id}" title="Remove this variant">✕</button>` : '<span class="pill">hidden</span>'}</td>` : ''}</tr>`).join('')}
-        </tbody></table></div></div>`;
+      <div class="card flush" style="margin-top:16px" id="varCard"></div>`;
+    // the variants: their price in the shop and on the website, and their pieces at each place;
+    // "Edit stock" makes these cells editable right here, saved together
+    const tOnline = Number(w.online_price) > 0 ? Number(w.online_price) : null;
+    const webPriceOf = (v) => (v.online_price > 0 ? v.online_price : tOnline ?? v.sale_price);
+    const canStock = can('correct_stock');
+    const mayCount = (l) => canStock && (isAdmin() || l.id === App.user.location_id);
+    let editing = false;
+    const paintVariants = () => {
+      const card = $('#varCard', el);
+      card.innerHTML = `<div style="padding:16px 18px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 class="grow" style="margin:0">Variants (${d.variants.length})</h3>
+        ${editing ? '<span class="muted small">Change the numbers, then Save.</span><button class="btn sm" id="veCancel">Cancel</button><button class="btn sm primary" id="veSave">✓ Save</button>'
+          : `${canItems || canStock ? `<button class="btn sm" id="veEdit">${icon('file')} Edit stock</button>` : ''}${canItems ? '<button class="btn sm ok" id="addStk">＋ Add stock</button>' : ''}`}</div>
+        <div class="table-wrap"><table class="tbl var-tbl${editing ? ' editing' : ''}"><thead><tr><th>Colour</th><th>Size</th><th>Barcode</th><th class="r">Price</th><th class="r" title="The price on the website (empty: the product's online price, or the price)">Online price</th>${d.locations.map((l) => `<th class="r">${esc(l.name)}</th>`).join('')}${multi ? '<th class="r">Total</th>' : ''}${canItems && !editing ? '<th></th>' : ''}</tr></thead><tbody>
+          ${d.variants.map((v) => `<tr class="${editing ? '' : 'click'}${v.active ? '' : ' void'}" data-var="${v.id}"><td>${esc(v.color || '—')}</td><td><b>${esc(v.size || '—')}</b></td><td class="mono small">${esc(v.barcode)}</td>
+            <td class="r nowrap">${editing && canItems ? `<input class="input sm num ve" data-k="sale_price" value="${esc(v.sale_price)}" inputmode="decimal">` : `${money(v.sale_price)}${v.sale_price !== t.sale_price ? ' <span class="pill" title="This variant has its own price">own</span>' : ''}`}</td>
+            <td class="r nowrap">${editing && canItems ? `<input class="input sm num ve" data-k="online_price" value="${esc(v.online_price ?? '')}" placeholder="${esc(webPriceOf({ ...v, online_price: null }))}" inputmode="decimal">`
+              : v.online_price > 0 ? `<b>${money(v.online_price)}</b>` : `<span class="muted">${money(webPriceOf(v))}</span>`}</td>
+            ${d.locations.map((l) => { const q = v.qty[l.id] || 0; return editing && mayCount(l) ? `<td class="r"><input class="input sm num ve" data-k="qty" data-loc="${l.id}" value="${q}" inputmode="numeric"></td>` : `<td class="r ${qtyClass(q)}">${q}</td>`; }).join('')}
+            ${multi ? `<td class="r"><b>${v.total}</b></td>` : ''}${canItems && !editing ? `<td class="c">${v.active ? `<button class="icon-btn" data-rmvar="${v.id}" title="Remove this variant">✕</button>` : '<span class="pill">hidden</span>'}</td>` : ''}</tr>`).join('')}
+        </tbody></table></div>`;
+      $('#veEdit', card)?.addEventListener('click', () => { editing = true; paintVariants(); $('.ve', card)?.focus(); });
+      $('#veCancel', card)?.addEventListener('click', () => { editing = false; paintVariants(); });
+      $('#addStk', card)?.addEventListener('click', async () => {
+        const rows = (await GET('/api/stock', { q: t.name, zero: 1, hidden: 1 })).rows.filter((r) => d.variants.some((v) => v.id === r.id));
+        if (rows.length) openAddStock(rows[0], null, () => router(), rows, { all: true });
+      });
+      $('#veSave', card)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+        const changes = [];
+        let pieces = 0;
+        for (const tr of $$('tr[data-var]', card)) {
+          const v = d.variants.find((x) => x.id === Number(tr.dataset.var));
+          const c = { id: v.id };
+          const pr = $('[data-k=sale_price]', tr), on = $('[data-k=online_price]', tr);
+          if (pr && pr.value.trim() !== '' && Number(pr.value) !== v.sale_price) c.sale_price = pr.value.trim();
+          if (on && (on.value.trim() === '' ? v.online_price != null : Number(on.value) !== v.online_price)) c.online_price = on.value.trim();
+          for (const q of $$('[data-k=qty]', tr)) {
+            const now = v.qty[q.dataset.loc] || 0;
+            if (q.value.trim() !== '' && Number(q.value) !== now) { (c.qty ||= {})[q.dataset.loc] = q.value.trim(); pieces += Math.abs(Number(q.value) - now); }
+          }
+          if (Object.keys(c).length > 1) changes.push(c);
+        }
+        if (!changes.length) { editing = false; return paintVariants(); }
+        if (pieces >= 10 && !(await confirmBox(`This changes the stock by ${pieces} pieces in all. It is noted in each variant's history (and big changes show on Attention).`, { title: 'Save stock changes', ok: 'Save' }))) return;
+        const r = await POST(`/api/templates/${t.id}/variants/edit`, { changes });
+        ProductCache.invalidate();
+        toast(`Saved${r.prices ? ` — ${r.prices} price${r.prices === 1 ? '' : 's'}` : ''}${r.counts ? `${r.prices ? ',' : ' —'} ${r.counts} count${r.counts === 1 ? '' : 's'}` : ''}`, 'ok');
+        after();
+      }));
+      // Enter goes to the next box
+      card.addEventListener('keydown', (ev) => { if (ev.key !== 'Enter' || !ev.target.classList.contains('ve')) return; ev.preventDefault(); const all = $$('.ve', card); all[all.indexOf(ev.target) + 1]?.focus(); });
+    };
+    paintVariants();
     el.addEventListener('click', (e) => {
       const rm = e.target.closest('[data-rmvar]');
       if (rm) {
@@ -120,7 +167,7 @@ View('product/:id', {
         })();
         return;
       }
-      const v = e.target.closest('[data-var]'); if (v) return go('products/' + v.dataset.var);
+      const v = e.target.closest('[data-var]'); if (v && !editing && !e.target.closest('input')) return go('products/' + v.dataset.var);
       const th = e.target.closest('[data-pic]');
       if (th) { $('#igMain', el).src = pics[+th.dataset.pic]; $$('.ig-thumbs img', el).forEach((x) => x.classList.toggle('on', x === th)); }
     });
@@ -146,10 +193,6 @@ View('product/:id', {
       });
       const b = m.$('#tvGo');
       b.addEventListener('click', () => busy(b, async () => { const v = await POST(`/api/templates/${t.id}/variants`, formValues(m.el)); ProductCache.invalidate(); m.close(); toast(`Variant ${variantText(v)} added (barcode ${v.barcode})`, 'ok'); after(); }));
-    });
-    $('#addStk')?.addEventListener('click', async () => {
-      const rows = (await GET('/api/stock', { q: t.name, zero: 1, hidden: 1 })).rows.filter((r) => d.variants.some((v) => v.id === r.id));
-      if (rows.length) openAddStock(rows[0], null, () => router(), rows, { all: true });
     });
   },
 });
@@ -183,6 +226,7 @@ function openTemplateForm(t, variants = []) {
         <label class="field">Fit / subtitle<input class="input" name="fit" maxlength="60" value="${esc(w.fit || '')}" placeholder="Regular Fit"></label>
         <label class="field">Department<input class="input" name="dept" maxlength="20" value="${esc(w.dept || (t ? '' : 'MEN'))}" placeholder="MEN"></label>
         <label class="field">Badge<select class="input" name="badge">${options([['', 'None'], ['new', 'New'], ['sale', 'Sale']], w.badge || '')}</select></label>
+        <label class="field">Online price<input class="input num" name="online_price" inputmode="decimal" value="${esc(w.online_price || '')}" placeholder="${esc(t ? t.sale_price : 'the shop price')}"><span class="hint">The price on the website. Empty: the shop's price. A variant can have its own (Edit stock).</span></label>
         <label class="field">Compare-at price<input class="input num" name="compare_at" inputmode="decimal" value="${esc(w.compare_at || '')}" placeholder="Higher than the price"><span class="hint">Above the price: the website shows “Save X%”.</span></label>
         <label class="field">Sort position<input class="input num" name="position" inputmode="numeric" value="${esc(t?.position ?? 0)}"><span class="hint">Lower comes first on the website.</span></label>
         <label class="field full">Description<textarea class="input" name="description" rows="3" maxlength="2000" placeholder="Shown on the product page">${esc(w.description || '')}</textarea></label>
@@ -229,7 +273,7 @@ function openTemplateForm(t, variants = []) {
       const body = {
         name: v.name, category: v.category, article_no: v.article_no, sale_price: v.sale_price, position: v.position, active: v.active,
         sizes: sizesOf(), colors: colors.filter((c) => c.name),
-        web: { description: v.description, fit: v.fit, dept: v.dept, badge: v.badge, compare_at: v.compare_at, size_chart: rows.length ? { headers: ['Description', ...cols], rows } : null },
+        web: { description: v.description, fit: v.fit, dept: v.dept, badge: v.badge, compare_at: v.compare_at, online_price: v.online_price, size_chart: rows.length ? { headers: ['Description', ...cols], rows } : null },
       };
       if (canSeeCost()) body.cost_price = v.cost_price;
       const r = t ? await PUT('/api/templates/' + t.id, body) : await POST('/api/templates', body);
